@@ -1,0 +1,21 @@
+# Arduino build output
+build/
+*.bin
+*.elf
+*.map
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local config - don't commit WiFi credentials
+secrets.h
+*.local.ino

@@ -1,0 +1,8 @@
+# USB serial transport
+pyserial>=3.5
+
+# Absolute volume control + mute state (Windows Core Audio).
+# Optional: without these the agent falls back to media keys, which nudge
+# blindly and cannot report the current level.
+pycaw>=20240210
+comtypes>=1.2.0
