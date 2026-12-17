@@ -1,0 +1,9 @@
+menu "P4 Deck"
+    choice TINYUSB_RHPORT
+        depends on IDF_TARGET_ESP32P4
+        prompt "TinyUSB PHY"
+        default TINYUSB_RHPORT_HS
+        config TINYUSB_RHPORT_HS
+            bool "HS (USB OTG 2.0 High-Speed port)"
+    endchoice
+endmenu

@@ -1,0 +1,68 @@
+# Architecture
+
+## Components
+
+| Part | Where | Language | Job |
+|------|-------|----------|-----|
+| Firmware | `firmware/` | C, ESP-IDF 5.5.7, LVGL 9.5 | USB device, UI, touch |
+| Companion | `companion/` | C# (.NET 8, WinForms tray) | sensors, audio, icons, launchers, Claude usage |
+
+## Firmware
+
+```
+app_main
+ ├─ link_init()      link task (core 0, prio 4): parses messages into the model
+ ├─ usb_hci_start()  tud task (core 0, prio 6): TinyUSB device stack
+ │                   hci_tx task (core 0, prio 5): sends key, consumer and data reports
+ └─ bsp_display_start_with_config()
+                     LVGL task (esp_lvgl_adapter): rendering + touch
+                     ui refresh timer (250 ms, in LVGL context)
+```
+
+| File | Responsibility |
+|------|----------------|
+| `main/main.c` | Start-up: NVS, link, USB, display (landscape, touch orientation) |
+| `main/usb_hci.c` | PHY init, TinyUSB callbacks, frame reassembly, TX queue |
+| `main/tusb/usb_descriptors.c` | Device, configuration (FS + HS), HID report and string descriptors |
+| `main/link.c` | cJSON parsing, binary icon messages, shared model under a mutex |
+| `main/ui.c` | All LVGL screens; reads a snapshot of the model every 250 ms |
+
+### Threading rules
+
+- **The model is the only shared state.** `link.c` writes it under `s_lock`. The UI calls `link_snapshot()`, copies the whole struct, and never touches the original.
+- **The TinyUSB callback does no parsing.** `tud_hid_set_report_cb` reassembles frames and pushes the complete message into a FreeRTOS message buffer (32 KB). The link task parses it.
+- **UI events never block.** A button press queues a `tx_item_t`, and `hci_tx` sends it. Key presses are press, 20 ms, release.
+- **Icons live in PSRAM.** Each new icon gets a fresh buffer. The previous one is kept for one more generation and freed on the next replacement, so the UI is never left pointing at freed memory.
+
+### Update strategy
+
+Widgets are built once. The refresh timer only writes values. Lists (output devices, mixer rows, launchers) are rebuilt only when their *revision counter* changes, which happens when the set of items changes, not their values. Sliders ignore PC echoes while pressed and for 1.5 s after release, so your finger and the PC don't fight.
+
+## Companion
+
+```
+Program (STA, tray icon)
+ └─ DeckService worker thread (MTA)
+     ├─ every 1 s: Sensors.Read() + CoreAudio + Mixer + ClaudeUsage.Latest → JSON → board
+     ├─ on HELLO / connect: launcher list + 13 icons (binary)
+     ├─ commands from board (BlockingCollection): SETVOL, AUDIO, MIXVOL, MIXMUTE, ACTION
+     └─ reader thread: HID input reports → frames → commands
+```
+
+| File | Responsibility |
+|------|----------------|
+| `DeckService.cs` | Finding the device (VID/PID + 65-byte reports), framing, main loop, commands |
+| `Sensors.cs` | LibreHardwareMonitorLib in-process. Sensor names follow v1's tuned maps. |
+| `CoreAudio.cs` | Output devices, master volume/mute (NAudio); default device (IPolicyConfig) |
+| `Mixer.cs` | Per-app audio sessions (NAudio `AudioSessionManager`) |
+| `Icons.cs` | Shell icon extraction → 48×48 → `RGB565A8` |
+| `ClaudeUsage.cs` | 5-hour / 7-day plan utilisation, polled every 60 s |
+| `Config.cs` | `config.json`, `app:` Start-menu lookup, non-elevated launching |
+| `Installer.cs` | Program Files copy + logon task (`HighestAvailable`) |
+| `SelfTest.cs` | `--selftest <dir>`: icons as PNG, mixer and outputs as text |
+
+### Why the companion runs elevated
+
+CPU package temperature needs ring-0 MSR access, which LibreHardwareMonitor gets through the **PawnIO** driver, and only an elevated process can use it. The logon task runs with `HighestAvailable`, so there is one UAC prompt at install time and none afterwards.
+
+Apps launched from the deck must **not** inherit elevation, so launchers start through `explorer.exe "<target>"`, which hands off to the user's normal shell.

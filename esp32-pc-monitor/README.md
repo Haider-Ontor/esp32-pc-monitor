@@ -1,5 +1,12 @@
 # ESP32 PC Monitor
 
+> ## Versions
+>
+> | Version | Board | PC side | Folder |
+> |---------|-------|---------|--------|
+> | **v2: P4 Deck** (current) | Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 | One-time install, plug and play over native USB HID. Volume mixer, output switching, app icons, Claude limits. | [`v2/`](v2/) |
+> | v1 (this page) | Waveshare ESP32-S3-Touch-LCD-4B | Python agent + LibreHardwareMonitor, USB serial or Wi-Fi | root |
+
 A desk-mounted hardware dashboard for a Windows PC, built on a Waveshare
 ESP32-S3-Touch-LCD-4B. Live CPU / dual-GPU / memory telemetry with rolling
 history graphs, network and battery tiles, and a touch macro pad that launches
