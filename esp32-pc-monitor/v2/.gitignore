@@ -1,0 +1,12 @@
+# ESP-IDF
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/dependencies.lock
+# .NET
+companion/bin/
+companion/obj/
+companion/publish/
+*.user
+.vs/
