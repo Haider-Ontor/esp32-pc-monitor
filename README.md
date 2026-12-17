@@ -21,7 +21,7 @@ Waveshare **ESP32-P4-WIFI6-Touch-LCD-4.3**, 800×480, one USB-C cable, plug and 
 </tr>
 <tr>
 <td><b>AUDIO</b>: master volume, default output device, and a per-app volume mixer</td>
-<td><b>CLAUDE</b>: 5-hour session and weekly plan limits with reset times, from Claude Code, with no login</td>
+<td><b>CLAUDE</b>: 5-hour session and weekly plan limits with reset times, reported by Claude Code in a terminal, with no login</td>
 </tr>
 </table>
 

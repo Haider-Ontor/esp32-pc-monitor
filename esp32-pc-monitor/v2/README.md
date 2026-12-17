@@ -40,7 +40,7 @@ The companion adds the telemetry, Claude limits, absolute volume, mixer, output 
 
 ### Claude limits, without a login
 
-The installer registers P4 Deck as Claude Code's **status line** command. After each reply, Claude Code passes it the plan's rate limits, which P4 Deck saves for the board. P4 Deck never reads or stores a Claude login or token, and makes no requests to Anthropic. A status line you already had keeps working: P4 Deck passes the same input on to it. The numbers update while you use Claude Code and stay valid until their reset time.
+The installer registers P4 Deck as Claude Code's **status line** command. After each reply, Claude Code passes it the plan's rate limits, which P4 Deck saves for the board. P4 Deck never reads or stores a Claude login or token, and makes no requests to Anthropic. A status line you already had keeps working: P4 Deck passes the same input on to it. The numbers update while you use Claude Code **in a terminal** (`claude`, including IDE terminals) and stay valid until their reset time. Claude Code sessions inside the Claude desktop app don't run a status line, so they don't update the page.
 
 ---
 

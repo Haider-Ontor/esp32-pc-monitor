@@ -72,6 +72,7 @@ The CLAUDE page shows the rolling 5-hour session window and the 7-day weekly win
 - P4 Deck never reads or stores a Claude login or token, and makes no requests to Anthropic.
 - Your previous setting is saved in `C:\ProgramData\P4Deck\statusline.previous.json`, and `settings.json` is backed up to `settings.json.p4deck.bak`. `P4Deck.exe --uninstall` puts the old status line back.
 - Claude Code reads `settings.json` when a session starts, so sessions that were already open before the install don't report.
+- Only Claude Code running in a terminal (the `claude` command, also inside VS Code or JetBrains terminals) runs a status line. Claude Code sessions in the Claude **desktop app** don't, so they never update the page. Hooks don't receive these numbers either, so a status line is the only official source.
 
 | Page shows | Meaning |
 |------------|---------|
