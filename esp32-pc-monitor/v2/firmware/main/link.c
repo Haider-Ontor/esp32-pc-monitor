@@ -1,4 +1,5 @@
 #include <string.h>
+#include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/message_buffer.h"
@@ -14,6 +15,7 @@ static deck_model_t s_m;
 static SemaphoreHandle_t s_lock;
 static MessageBufferHandle_t s_mb;
 static int64_t s_last_rx_us;
+static volatile int s_shot = -1;
 static char s_buf[8192];
 static uint8_t *s_icon_old[DECK_ICON_SLOTS];   /* previous generation, freed on next replace */
 
@@ -127,6 +129,11 @@ static void parse(const char *txt)
         str(o, "sr", m->cl_sr, sizeof(m->cl_sr));
         str(o, "wr", m->cl_wr, sizeof(m->cl_wr));
         str(o, "e", m->cl_err, sizeof(m->cl_err));
+        m->cl_m = num(o, "m");
+        str(o, "mr", m->cl_mr, sizeof(m->cl_mr));
+        str(o, "mn", m->cl_mn, sizeof(m->cl_mn));
+        str(o, "pl", m->cl_plan, sizeof(m->cl_plan));
+        str(o, "u", m->cl_upd, sizeof(m->cl_upd));
     }
     xSemaphoreGive(s_lock);
     cJSON_Delete(j);
@@ -166,6 +173,7 @@ static void link_task(void *arg)
             if (s_buf[0] == '{') parse(s_buf);
             else if (n > 3 && !memcmp(s_buf, "ICN", 3)) icon((const uint8_t *)s_buf, n);
             else if (!strncmp(s_buf, "PING", 4)) hci_send_line("PONG");
+            else if (!strncmp(s_buf, "SHOT:", 5)) s_shot = atoi(s_buf + 5);
         }
         bool alive = link_companion_alive();
         if (alive && !was_alive) hci_send_line("HELLO");   /* ask for full state (aud/btn) */
@@ -180,6 +188,13 @@ void link_snapshot(deck_model_t *out)
     xSemaphoreGive(s_lock);
 }
 
+int link_take_shot_request(void)
+{
+    int t = s_shot;
+    s_shot = -1;
+    return t;
+}
+
 bool link_companion_alive(void)
 {
     return s_last_rx_us && (esp_timer_get_time() - s_last_rx_us) < 3000000;
@@ -189,7 +204,7 @@ void link_init(void)
 {
     float *f[] = { &s_m.cpu_t, &s_m.cpu_l, &s_m.cpu_c, &s_m.gpu_t[0], &s_m.gpu_l[0], &s_m.gpu_v[0],
                    &s_m.gpu_t[1], &s_m.gpu_l[1], &s_m.gpu_v[1], &s_m.ram_u, &s_m.ram_t, &s_m.ram_l,
-                   &s_m.net_u, &s_m.net_d, &s_m.bat_p, &s_m.bat_w, &s_m.dsk_t, &s_m.dsk_l, &s_m.cl_s, &s_m.cl_w };
+                   &s_m.net_u, &s_m.net_d, &s_m.bat_p, &s_m.bat_w, &s_m.dsk_t, &s_m.dsk_l, &s_m.cl_s, &s_m.cl_w, &s_m.cl_m };
     for (size_t i = 0; i < sizeof(f) / sizeof(f[0]); i++) *f[i] = NAN;
     s_m.vol = s_m.mute = s_m.bat_c = s_m.aud_cur = -1;
     s_lock = xSemaphoreCreateMutex();

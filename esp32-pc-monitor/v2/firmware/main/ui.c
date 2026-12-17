@@ -3,6 +3,9 @@
 #include "lvgl.h"
 #include "src/misc/cache/instance/lv_image_cache.h"   /* lv_image_cache_drop */
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "tusb.h"
 #include "link.h"
 #include "usb_hci.h"
@@ -41,10 +44,15 @@ typedef struct {
     int last_sent;
 } mixrow_t;
 
-static lv_obj_t *s_tv, *s_tabbtn[3], *s_dot, *s_status, *s_clock, *s_date;
+#define NTABS 4
+static lv_obj_t *s_tv, *s_tabbtn[NTABS], *s_dot, *s_status, *s_clock, *s_date;
 static card_t s_cpu, s_gpu[2], s_mem;
 static lv_obj_t *s_t_net, *s_t_dsk, *s_t_bat;
 static lv_obj_t *s_cl_bar[2], *s_cl_val[2];
+/* CLAUDE page */
+static lv_obj_t *s_ca_arc[2], *s_ca_pct[2], *s_ca_reset[2], *s_ca_gauges, *s_ca_err, *s_ca_hint;
+static lv_obj_t *s_ca_plan, *s_ca_mname, *s_ca_mbar, *s_ca_mval, *s_ca_mreset, *s_ca_upd;
+static tile_t s_ca_logo;
 
 static tile_t s_short[5];
 static tile_t s_launch[DECK_MAX_BUTTONS];
@@ -63,6 +71,10 @@ static uint32_t s_seen_seq, s_seen_aud = (uint32_t)-1, s_seen_btn = (uint32_t)-1
                 s_seen_mix = (uint32_t)-1, s_seen_icon = (uint32_t)-1;
 static int64_t s_vol_hold_until;
 static int s_last_sent_vol = -1;
+
+static void show(lv_obj_t *o, bool on);
+static void select_tab(int i);
+static void on_tab(lv_event_t *e);
 
 /* ======================================================================== helpers */
 static lv_obj_t *panel(lv_obj_t *parent, int w, int h)
@@ -160,7 +172,7 @@ static lv_obj_t *slider(lv_obj_t *parent, int w)
     lv_obj_t *s = lv_slider_create(parent);
     lv_obj_set_size(s, w, 14);
     lv_slider_set_range(s, 0, 100);
-    lv_obj_set_style_bg_color(s, lv_color_hex(C_EDGE), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s, lv_color_hex(0x2B3644), LV_PART_MAIN);
     lv_obj_set_style_bg_color(s, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(s, lv_color_hex(C_TEXT), LV_PART_KNOB);
     lv_obj_set_style_pad_all(s, 7, LV_PART_KNOB);
@@ -218,7 +230,9 @@ static void make_claude(lv_obj_t *parent)
 {
     lv_obj_t *p = panel(parent, 310, 74);
     lv_obj_set_style_pad_all(p, 10, 0);
-    lv_obj_t *t = label(p, &lv_font_montserrat_12, C_CLAUDE, "CLAUDE");
+    lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(p, on_tab, LV_EVENT_CLICKED, (void *)(intptr_t)3);
+    lv_obj_t *t = label(p, &lv_font_montserrat_12, C_CLAUDE, "CLAUDE  " LV_SYMBOL_RIGHT);
     lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 0);
     static const char *names[2] = { "SESSION", "WEEKLY" };
     for (int i = 0; i < 2; i++) {
@@ -500,16 +514,204 @@ static void update_mixer(void)
     }
 }
 
-/* ======================================================================== top bar */
-static void on_tab(lv_event_t *e)
+
+/* ======================================================================== claude page */
+static lv_obj_t *gauge(lv_obj_t *parent, int x, const char *title, int i)
 {
-    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    lv_obj_t *box = lv_obj_create(parent);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, 230, 290);
+    lv_obj_align(box, LV_ALIGN_TOP_LEFT, x, 0);
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *a = lv_arc_create(box);
+    lv_obj_set_size(a, 210, 210);
+    lv_obj_align(a, LV_ALIGN_TOP_MID, 0, 0);
+    lv_arc_set_bg_angles(a, 135, 45);
+    lv_arc_set_range(a, 0, 100);
+    lv_arc_set_value(a, 0);
+    lv_obj_remove_style(a, NULL, LV_PART_KNOB);
+    lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_arc_width(a, 18, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(a, 18, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(a, lv_color_hex(C_EDGE), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(a, lv_color_hex(C_CLAUDE), LV_PART_INDICATOR);
+    s_ca_arc[i] = a;
+
+    s_ca_pct[i] = label(box, &lv_font_montserrat_40, C_TEXT, "--");
+    lv_obj_align_to(s_ca_pct[i], a, LV_ALIGN_CENTER, 0, -6);
+    lv_obj_t *u = label(box, &lv_font_montserrat_14, C_DIM, "used");
+    lv_obj_align_to(u, a, LV_ALIGN_CENTER, 0, 30);
+
+    lv_obj_t *t = label(box, &lv_font_montserrat_16, C_TEXT, title);
+    lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 214);
+    s_ca_reset[i] = label(box, &lv_font_montserrat_14, C_DIM, "");
+    lv_obj_align(s_ca_reset[i], LV_ALIGN_TOP_MID, 0, 240);
+    return box;
+}
+
+static void build_claude(lv_obj_t *tab)
+{
+    lv_obj_set_style_pad_all(tab, 8, 0);
+    lv_obj_remove_flag(tab, LV_OBJ_FLAG_SCROLLABLE);
+
+    /* main card: two usage gauges */
+    lv_obj_t *mc = panel(tab, 528, 420);
+    lv_obj_align(mc, LV_ALIGN_TOP_LEFT, 0, 0);
+    s_ca_logo.btn = mc;
+    s_ca_logo.img = lv_image_create(mc);
+    lv_obj_align(s_ca_logo.img, LV_ALIGN_TOP_LEFT, 0, -2);
+    lv_obj_add_flag(s_ca_logo.img, LV_OBJ_FLAG_HIDDEN);
+    s_ca_logo.lbl = label(mc, &lv_font_montserrat_28, C_TEXT, "Claude");
+    lv_obj_align(s_ca_logo.lbl, LV_ALIGN_TOP_LEFT, 58, 6);
+    s_ca_plan = label(mc, &lv_font_montserrat_14, C_CLAUDE, "");
+    lv_obj_align(s_ca_plan, LV_ALIGN_TOP_RIGHT, 0, 14);
+
+    s_ca_gauges = lv_obj_create(mc);
+    lv_obj_remove_style_all(s_ca_gauges);
+    lv_obj_set_size(s_ca_gauges, 504, 300);
+    lv_obj_align(s_ca_gauges, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_remove_flag(s_ca_gauges, LV_OBJ_FLAG_SCROLLABLE);
+    gauge(s_ca_gauges, 8, "SESSION  (5 hours)", 0);
+    gauge(s_ca_gauges, 266, "WEEKLY  (7 days)", 1);
+
+    s_ca_err = label(mc, &lv_font_montserrat_28, C_TEXT, "");
+    lv_obj_align(s_ca_err, LV_ALIGN_CENTER, 0, -10);
+    s_ca_hint = label(mc, &lv_font_montserrat_16, C_DIM, "");
+    lv_obj_set_style_text_align(s_ca_hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_ca_hint, LV_ALIGN_CENTER, 0, 44);
+
+    /* right column: per-model weekly limit + status */
+    lv_obj_t *mp = panel(tab, 248, 200);
+    lv_obj_align(mp, LV_ALIGN_TOP_RIGHT, 0, 0);
+    lv_obj_t *t = label(mp, &lv_font_montserrat_12, C_CLAUDE, "CLAUDE CODE SESSION");
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 0);
+    s_ca_mname = label(mp, &lv_font_montserrat_20, C_TEXT, "--");
+    lv_obj_align(s_ca_mname, LV_ALIGN_TOP_LEFT, 0, 30);
+    s_ca_mval = label(mp, &lv_font_montserrat_40, C_TEXT, "");
+    lv_obj_align(s_ca_mval, LV_ALIGN_TOP_LEFT, 0, 60);
+    s_ca_mbar = lv_bar_create(mp);
+    lv_obj_set_size(s_ca_mbar, 224, 10);
+    lv_bar_set_range(s_ca_mbar, 0, 100);
+    lv_obj_set_style_bg_color(s_ca_mbar, lv_color_hex(C_EDGE), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_ca_mbar, lv_color_hex(C_CLAUDE), LV_PART_INDICATOR);
+    lv_obj_align(s_ca_mbar, LV_ALIGN_TOP_LEFT, 0, 118);
+    s_ca_mreset = label(mp, &lv_font_montserrat_14, C_DIM, "");
+    lv_obj_align(s_ca_mreset, LV_ALIGN_TOP_LEFT, 0, 140);
+
+    lv_obj_t *sp = panel(tab, 248, 212);
+    lv_obj_align(sp, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+    lv_obj_t *st = label(sp, &lv_font_montserrat_12, C_CLAUDE, "STATUS");
+    lv_obj_align(st, LV_ALIGN_TOP_LEFT, 0, 0);
+    s_ca_upd = label(sp, &lv_font_montserrat_16, C_TEXT, "--");
+    lv_obj_align(s_ca_upd, LV_ALIGN_TOP_LEFT, 0, 28);
+    lv_obj_t *n = label(sp, &lv_font_montserrat_14, C_DIM,
+                        "Same numbers as /usage.\nReported by Claude Code after\neach reply; no login needed.");
+    lv_obj_align(n, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+}
+
+static uint32_t usage_color(float v) { return v >= 90 ? C_BAD : v >= 70 ? C_WARN : C_CLAUDE; }
+
+static const char *err_hint(const char *e)
+{
+    if (!strcmp(e, "no data")) return "Send a message in Claude Code.\nThe limits appear after its reply.";
+    if (!strcmp(e, "no login")) return "Sign in to Claude Code on this PC\n(run  claude  once in a terminal).";
+    if (!strcmp(e, "open Claude")) return "The login has expired.\nOpen Claude Code to refresh it.";
+    if (!strcmp(e, "offline")) return "The PC can't reach Anthropic.\nRetrying every minute.";
+    if (!strcmp(e, "HTTP 429")) return "Rate limited by the server.\nRetrying shortly.";
+    if (!strcmp(e, "waiting")) return "Fetching usage...";
+    return "See the P4 Deck log on the PC.";
+}
+
+static void refresh_claude_page(bool alive)
+{
+    bool err = !alive || s_m.cl_err[0] || (isnan(s_m.cl_s) && isnan(s_m.cl_w));
+    const char *e = !alive ? "PC not linked" : s_m.cl_err[0] ? s_m.cl_err : "waiting";
+    show(s_ca_gauges, !err);
+    show(s_ca_err, err);
+    show(s_ca_hint, err);
+    if (err) {
+        lv_label_set_text(s_ca_err, !strcmp(e, "no data") ? "Waiting for Claude Code" : e);
+        lv_label_set_text(s_ca_hint, alive ? err_hint(e) : "Connect the board to the PC\nrunning the P4 Deck companion.");
+    }
+    float v[2] = { s_m.cl_s, s_m.cl_w };
+    for (int i = 0; i < 2; i++) {
+        bool ok = !err && !isnan(v[i]);
+        lv_arc_set_value(s_ca_arc[i], ok ? (int32_t)v[i] : 0);
+        lv_obj_set_style_arc_color(s_ca_arc[i], lv_color_hex(ok ? usage_color(v[i]) : C_EDGE), LV_PART_INDICATOR);
+        if (ok) lv_label_set_text_fmt(s_ca_pct[i], "%.0f%%", v[i]);
+        else lv_label_set_text(s_ca_pct[i], "--");
+        const char *r = i ? s_m.cl_wr : s_m.cl_sr;
+        if (r[0]) lv_label_set_text_fmt(s_ca_reset[i], i ? "resets %s" : "resets in %s", r);
+        else lv_label_set_text(s_ca_reset[i], "");
+    }
+    lv_label_set_text(s_ca_plan, alive ? s_m.cl_plan : "");
+    bool m = alive && !s_m.cl_err[0] && !isnan(s_m.cl_m);
+    lv_label_set_text(s_ca_mname, m && s_m.cl_mn[0] ? s_m.cl_mn : "--");
+    if (m) lv_label_set_text_fmt(s_ca_mval, "%.0f%%", s_m.cl_m);
+    else lv_label_set_text(s_ca_mval, "");
+    lv_bar_set_value(s_ca_mbar, m ? (int32_t)s_m.cl_m : 0, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_ca_mbar, lv_color_hex(m ? usage_color(s_m.cl_m) : C_EDGE), LV_PART_INDICATOR);
+    lv_label_set_text(s_ca_mreset, m ? "of the context window used" : "No session reported yet");
+    if (alive && s_m.cl_upd[0]) lv_label_set_text_fmt(s_ca_upd, LV_SYMBOL_REFRESH "  Last report %s", s_m.cl_upd);
+    else lv_label_set_text(s_ca_upd, alive ? "Not updated yet" : "PC not linked");
+}
+
+/* ======================================================================== screenshots */
+/* The companion sends SHOT:<page>; we switch page, let it render, snapshot the screen and send
+ * "IMG" page(1) w(2) h(2) + RGB565 little-endian pixels. Used to make the documentation images. */
+static int s_shot_page = -1, s_shot_wait;
+static uint8_t *s_shot_buf;
+static size_t s_shot_len;
+
+static void shot_send_task(void *arg)
+{
+    hci_send_blob(s_shot_buf, s_shot_len);
+    heap_caps_free(s_shot_buf);
+    s_shot_buf = NULL;
+    vTaskDelete(NULL);
+}
+
+static void shot_step(void)
+{
+    if (s_shot_page < 0) {
+        int p = link_take_shot_request();
+        if (p >= 0 && p < NTABS && !s_shot_buf) { select_tab(p); s_shot_page = p; s_shot_wait = 3; }
+        else if (p >= NTABS) select_tab(0);
+        return;
+    }
+    if (--s_shot_wait > 0) return;
+    int page = s_shot_page;
+    s_shot_page = -1;
+    lv_draw_buf_t *db = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    if (!db) { hci_send_line("SHOTERR"); return; }
+    uint32_t w = db->header.w, h = db->header.h;
+    s_shot_len = 6 + w * h * 2;
+    s_shot_buf = heap_caps_malloc(s_shot_len, MALLOC_CAP_SPIRAM);
+    if (s_shot_buf) {
+        uint8_t *o = s_shot_buf;
+        o[0] = 'I'; o[1] = 'M'; o[2] = 'G'; o[3] = (uint8_t)page;
+        o[4] = w & 0xFF; o[5] = w >> 8;
+        s_shot_buf[3] = page;
+        /* header: IMG page wlo whi ... height follows from length */
+        for (uint32_t y = 0; y < h; y++)
+            memcpy(o + 6 + y * w * 2, db->data + y * db->header.stride, w * 2);
+        xTaskCreatePinnedToCore(shot_send_task, "shot", 4096, NULL, 3, NULL, 0);
+    }
+    lv_draw_buf_destroy(db);
+}
+
+/* ======================================================================== top bar */
+static void select_tab(int i)
+{
     lv_tabview_set_active(s_tv, i, LV_ANIM_OFF);
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < NTABS; k++) {
         if (k == i) lv_obj_add_state(s_tabbtn[k], LV_STATE_CHECKED);
         else lv_obj_remove_state(s_tabbtn[k], LV_STATE_CHECKED);
     }
 }
+
+static void on_tab(lv_event_t *e) { select_tab((int)(intptr_t)lv_event_get_user_data(e)); }
 
 static void build_topbar(lv_obj_t *scr)
 {
@@ -521,12 +723,12 @@ static void build_topbar(lv_obj_t *scr)
     lv_obj_t *title = label(bar, &lv_font_montserrat_20, C_TEXT, "P4 DECK");
     lv_obj_align(title, LV_ALIGN_LEFT_MID, 14, 0);
 
-    static const char *names[3] = { "SYSTEM", "CONTROL", "AUDIO" };
-    for (int i = 0; i < 3; i++) {
-        lv_obj_t *b = button(bar, 112, 34, names[i], &lv_font_montserrat_16, C_BG, on_tab, (void *)(intptr_t)i);
+    static const char *names[NTABS] = { "SYSTEM", "CONTROL", "AUDIO", "CLAUDE" };
+    for (int i = 0; i < NTABS; i++) {
+        lv_obj_t *b = button(bar, 100, 34, names[i], &lv_font_montserrat_16, C_BG, on_tab, (void *)(intptr_t)i);
         lv_obj_set_style_bg_color(b, lv_color_hex(C_EDGE), LV_STATE_CHECKED);
         lv_obj_set_style_text_color(lv_obj_get_child(b, 0), lv_color_hex(C_ACCENT), LV_STATE_CHECKED);
-        lv_obj_align(b, LV_ALIGN_LEFT_MID, 130 + i * 118, 0);
+        lv_obj_align(b, LV_ALIGN_LEFT_MID, 124 + i * 104, 0);
         s_tabbtn[i] = b;
     }
     lv_obj_add_state(s_tabbtn[0], LV_STATE_CHECKED);
@@ -537,9 +739,9 @@ static void build_topbar(lv_obj_t *scr)
     lv_obj_set_style_radius(s_dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(s_dot, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(s_dot, lv_color_hex(C_BAD), 0);
-    lv_obj_align(s_dot, LV_ALIGN_LEFT_MID, 498, 0);
+    lv_obj_align(s_dot, LV_ALIGN_LEFT_MID, 552, 0);
     s_status = label(bar, &lv_font_montserrat_12, C_DIM, "NO USB");
-    lv_obj_align(s_status, LV_ALIGN_LEFT_MID, 514, 0);
+    lv_obj_align(s_status, LV_ALIGN_LEFT_MID, 568, 0);
 
     s_clock = label(bar, &lv_font_montserrat_20, C_TEXT, "--:--:--");
     lv_obj_align(s_clock, LV_ALIGN_RIGHT_MID, -14, -7);
@@ -561,7 +763,7 @@ static void refresh_claude(void)
     for (int i = 0; i < 2; i++) {
         if (s_m.cl_err[0] || isnan(v[i])) {
             lv_bar_set_value(s_cl_bar[i], 0, LV_ANIM_OFF);
-            lv_label_set_text(s_cl_val[i], s_m.cl_err[0] ? s_m.cl_err : "--");
+            lv_label_set_text(s_cl_val[i], !s_m.cl_err[0] ? "--" : !strcmp(s_m.cl_err, "no data") ? "waiting" : s_m.cl_err);
             continue;
         }
         lv_bar_set_value(s_cl_bar[i], (int32_t)v[i], LV_ANIM_OFF);
@@ -641,8 +843,21 @@ static void refresh(lv_timer_t *t)
         s_seen_icon = s_m.icon_rev;
         for (int i = 0; i < s_m.btn_n; i++) tile_bind_icon(&s_launch[i], i);
         for (int i = 0; i < 5; i++) tile_bind_icon(&s_short[i], 8 + i);
+        s_icon_img[DECK_ICON_CLAUDE] = s_ca_logo.img;
+        if (s_m.icon[DECK_ICON_CLAUDE]) {
+            lv_image_dsc_t *d = &s_icon_dsc[DECK_ICON_CLAUDE];
+            lv_image_cache_drop(d);
+            *d = (lv_image_dsc_t){ .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8,
+                                               .w = DECK_ICON_SIZE, .h = DECK_ICON_SIZE, .stride = DECK_ICON_SIZE * 2 },
+                                   .data_size = DECK_ICON_BYTES, .data = s_m.icon[DECK_ICON_CLAUDE] };
+            lv_image_set_src(s_ca_logo.img, NULL);
+            lv_image_set_src(s_ca_logo.img, d);
+            lv_obj_remove_flag(s_ca_logo.img, LV_OBJ_FLAG_HIDDEN);
+        }
     }
     update_mixer();
+    refresh_claude_page(alive);
+    shot_step();
 
     show(s_aud_hint, !(alive && s_m.aud_n));
     show(s_aud_list, alive);
@@ -671,6 +886,7 @@ void ui_init(void)
     build_system(lv_tabview_add_tab(s_tv, "SYSTEM"));
     build_control(lv_tabview_add_tab(s_tv, "CONTROL"));
     build_audio(lv_tabview_add_tab(s_tv, "AUDIO"));
+    build_claude(lv_tabview_add_tab(s_tv, "CLAUDE"));
 
     lv_timer_create(refresh, 250, NULL);
     refresh(NULL);

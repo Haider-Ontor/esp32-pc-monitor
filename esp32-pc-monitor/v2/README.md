@@ -4,11 +4,14 @@ A desk control surface on the Waveshare **ESP32-P4-WIFI6-Touch-LCD-4.3**. It sho
 
 v2 replaces v1's Python agent with a native USB device plus a small Windows companion you install once. There is no script to start, no COM port to pick and no LibreHardwareMonitor window. Plug it in and it works.
 
-![system page](docs/img/system.jpg)
-![control page](docs/img/control.jpg)
-![audio page](docs/img/audio.jpg)
+| | |
+|---|---|
+| ![SYSTEM page](docs/img/system.png) | ![CONTROL page](docs/img/control.png) |
+| **SYSTEM:** load, temperatures and history for CPU, memory and both GPUs | **CONTROL:** media keys, Windows shortcuts and launchers with real app icons |
+| ![AUDIO page](docs/img/audio.png) | ![CLAUDE page](docs/img/claude.png) |
+| **AUDIO:** master volume, output device, per-app volume mixer | **CLAUDE:** 5-hour session and weekly plan limits |
 
-> Replace the three images above with photos of your board, saved in `docs/img/`.
+These images are the board's own frame buffer, captured over USB (tray menu → **Save screenshots**), so they match the screen pixel for pixel.
 
 ---
 
@@ -16,9 +19,10 @@ v2 replaces v1's Python agent with a native USB device plus a small Windows comp
 
 | Page | Contents |
 |------|----------|
-| **SYSTEM** | CPU, memory, GPU 0 (iGPU) and GPU 1 (dGPU) cards. Load is large, temperature and clock or VRAM are smaller, and each card has a 60-sample history graph. Tiles show network up/down, disk temperature and activity, battery, and **Claude** session (5-hour) and weekly limits with reset times. |
+| **SYSTEM** | CPU, memory, GPU 0 (iGPU) and GPU 1 (dGPU) cards. Load is large, temperature and clock or VRAM are smaller, and each card has a 60-sample history graph. Tiles show network up/down, disk temperature and activity, battery, and a Claude summary that opens the CLAUDE page. |
 | **CONTROL** | Previous, play/pause and next. Task Manager, Explorer, Desktop, Snip and Lock, each with its real Windows icon. Up to 8 launcher tiles with each app's actual icon (Firefox, WhatsApp, Terminal and so on). |
 | **AUDIO** | Master volume slider, ±, and a mute button that shows the PC's real state. An output-device list (tap a device to make it the Windows default). A **volume mixer** with one slider and mute button per app playing sound. |
+| **CLAUDE** | Gauges for the 5-hour session and 7-day weekly plan limits with reset times (the numbers `/usage` shows), plus the latest Claude Code session's model and context-window use. |
 
 The top bar shows the link state (**PC LINKED**, **USB ONLY** or **NO USB**) and the PC's clock.
 
@@ -34,6 +38,10 @@ On its OTG port the board is a standard USB HID keyboard plus media keys, so the
 
 The companion adds the telemetry, Claude limits, absolute volume, mixer, output switching and launchers with icons.
 
+### Claude limits, without a login
+
+The installer registers P4 Deck as Claude Code's **status line** command. After each reply, Claude Code passes it the plan's rate limits, which P4 Deck saves for the board. P4 Deck never reads or stores a Claude login or token, and makes no requests to Anthropic. A status line you already had keeps working: P4 Deck passes the same input on to it. The numbers update while you use Claude Code and stay valid until their reset time.
+
 ---
 
 ## Architecture
@@ -46,7 +54,7 @@ The companion adds the telemetry, Claude limits, absolute volume, mixer, output 
  │                                       │                 │  ├ LibreHardwareMonitorLib + PawnIO  │
  │ LVGL 9 UI, 800×480, GT911 touch       │                 │  ├ Core Audio: volume, mixer, output │
  │ link task ◄─ JSON + binary icons      │                 │  ├ Shell: app icons, launching       │
- └───────────────────────────────────────┘                 │  └ Claude usage (api.anthropic.com)  │
+ └───────────────────────────────────────┘                 │  └ Claude usage (from Claude Code)   │
                                                            └──────────────────────────────────────┘
 ```
 

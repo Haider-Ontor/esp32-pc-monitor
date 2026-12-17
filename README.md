@@ -1,0 +1,54 @@
+# ESP32 PC Monitor
+
+A touch-screen control deck for your Windows PC, built on Espressif ESP32 boards. It shows live hardware telemetry and controls volume, audio devices, media and apps. The current version also shows your Claude plan limits.
+
+## v2 · P4 Deck (current)
+
+Waveshare **ESP32-P4-WIFI6-Touch-LCD-4.3**, 800×480, one USB-C cable, plug and play.
+
+<table>
+<tr>
+<td><img src="esp32-pc-monitor/v2/docs/img/system.png" alt="SYSTEM page"></td>
+<td><img src="esp32-pc-monitor/v2/docs/img/control.png" alt="CONTROL page"></td>
+</tr>
+<tr>
+<td><b>SYSTEM</b>: CPU, memory and both GPUs, with load, temperature and 60-second history; network, disk, battery and a Claude summary</td>
+<td><b>CONTROL</b>: media keys, Windows shortcuts and eight launchers, each with the app's real icon</td>
+</tr>
+<tr>
+<td><img src="esp32-pc-monitor/v2/docs/img/audio.png" alt="AUDIO page"></td>
+<td><img src="esp32-pc-monitor/v2/docs/img/claude.png" alt="CLAUDE page"></td>
+</tr>
+<tr>
+<td><b>AUDIO</b>: master volume, default output device, and a per-app volume mixer</td>
+<td><b>CLAUDE</b>: 5-hour session and weekly plan limits with reset times, from Claude Code, with no login</td>
+</tr>
+</table>
+
+<sub>The screenshots are captured by the board itself over USB, so they match the screen pixel for pixel.</sub>
+
+**Highlights**
+- **No script to run.** The board is a native USB HID device. Keys and media controls work on any PC with nothing installed.
+- **One-time install** of a small tray companion (`P4Deck.exe`) adds telemetry, volume, mixer, output switching, launchers and the Claude page. It starts by itself at every login.
+- **Real app icons**, rendered on the PC and sent to the board, so adding an app needs no firmware change.
+- **Claude limits without a login.** Claude Code reports them to P4 Deck through its status line. No token is read or stored.
+
+**Get started:** [v2 README](esp32-pc-monitor/v2/README.md) · [Download the latest release](https://github.com/Haider-Ontor/esp32-pc-monitor/releases/latest) · [Build & flash](esp32-pc-monitor/v2/docs/BUILD.md) · [Companion & config](esp32-pc-monitor/v2/docs/COMPANION.md)
+
+**Reference:** [Architecture](esp32-pc-monitor/v2/docs/ARCHITECTURE.md) · [Protocol](esp32-pc-monitor/v2/docs/PROTOCOL.md) · [Hardware](esp32-pc-monitor/v2/docs/HARDWARE.md) · [Troubleshooting](esp32-pc-monitor/v2/docs/TROUBLESHOOTING.md)
+
+## v1 · ESP32-S3 monitor
+
+Waveshare ESP32-S3-Touch-LCD-4B, with a Python agent and LibreHardwareMonitor over USB serial or Wi-Fi. See the [v1 README](esp32-pc-monitor/README.md).
+
+| | v1 | v2 (P4 Deck) |
+|---|---|---|
+| Board | ESP32-S3-Touch-LCD-4B, 480×480 | ESP32-P4-WIFI6-Touch-LCD-4.3, 800×480 |
+| PC side | Python agent + LibreHardwareMonitor running | One-time install, starts at login |
+| Link | USB serial (COM port) or Wi-Fi | Native USB HID, no driver, no COM port |
+| Audio | Volume | Volume, output switching, per-app mixer |
+| Extras | Macro pad | Real app icons, Claude plan limits, on-device screenshots |
+
+## Licence
+
+MIT. See [LICENSE](esp32-pc-monitor/LICENSE).

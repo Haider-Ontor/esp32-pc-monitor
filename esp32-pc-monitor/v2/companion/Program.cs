@@ -10,6 +10,8 @@ static class Program
         var a = args.FirstOrDefault()?.ToLowerInvariant();
         if (a == "--install") return Installer.Install();
         if (a == "--uninstall") return Installer.Uninstall();
+        if (a == "--statusline") return StatusLine.Run(tee: false);
+        if (a == "--statusline-tee") return StatusLine.Run(tee: true);
         if (a == "--selftest") return SelfTest.Run(args.Length > 1 ? args[1] : "selftest");
 
         ApplicationConfiguration.Initialize();
@@ -39,6 +41,7 @@ static class Program
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Edit launchers...", null, (_, _) => { Config.Load(); Process.Start(new ProcessStartInfo("notepad.exe", $"\"{Config.FilePath}\"")); });
         menu.Items.Add("Reload launchers", null, (_, _) => svc.ReloadConfig());
+        menu.Items.Add("Save screenshots", null, (_, _) => svc.RequestScreenshots());
         menu.Items.Add("Open log", null, (_, _) => Process.Start(new ProcessStartInfo("notepad.exe", $"\"{Path.Combine(Config.Dir, "p4deck.log")}\"")));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => { svc.Stop(); Application.Exit(); });
