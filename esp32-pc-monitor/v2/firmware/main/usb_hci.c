@@ -2,6 +2,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_check.h"
 #include "esp_private/usb_phy.h"
@@ -19,13 +20,17 @@ static const char *TAG = "usb_hci";
 #define FRAME_LEN_MASK 0x3F
 #define FRAME_PAYLOAD (DECK_REPORT_SIZE - 1)
 
-typedef enum { TX_KEY, TX_CONSUMER, TX_LINE } tx_kind_t;
+typedef enum { TX_KEY, TX_CONSUMER, TX_LINE, TX_BLOB } tx_kind_t;
 typedef struct {
     tx_kind_t kind;
     uint8_t mods, key;
     uint16_t usage;
     char text[120];
+    const uint8_t *blob;
+    size_t blob_len;
 } tx_item_t;
+
+static SemaphoreHandle_t s_blob_done;
 
 static QueueHandle_t s_txq;
 static usb_phy_handle_t s_phy;
@@ -86,12 +91,25 @@ static void send_report(uint8_t inst, uint8_t id, const void *data, uint16_t len
     if (wait_ready(inst)) tud_hid_n_report(inst, id, data, len);
 }
 
+static void send_frames(const uint8_t *d, size_t len)
+{
+    size_t off = 0;
+    do {
+        uint8_t frame[DECK_REPORT_SIZE] = { 0 };
+        size_t n = len - off > FRAME_PAYLOAD ? FRAME_PAYLOAD : len - off;
+        frame[0] = (uint8_t)n | (off + n < len ? FRAME_MORE : 0);
+        memcpy(frame + 1, d + off, n);
+        send_report(HID_INST_DATA, 0, frame, sizeof(frame));
+        off += n;
+    } while (off < len && tud_mounted());
+}
+
 static void tx_task(void *arg)
 {
     tx_item_t it;
     for (;;) {
         if (!xQueueReceive(s_txq, &it, portMAX_DELAY)) continue;
-        if (!tud_mounted()) continue;
+        if (!tud_mounted()) { if (it.kind == TX_BLOB) xSemaphoreGive(s_blob_done); continue; }
         switch (it.kind) {
         case TX_KEY: {
             uint8_t keys[6] = { it.key };
@@ -108,6 +126,10 @@ static void tx_task(void *arg)
             send_report(HID_INST_KEYS, REPORT_ID_CONSUMER, &zero, 2);
             break;
         }
+        case TX_BLOB:
+            send_frames(it.blob, it.blob_len);
+            xSemaphoreGive(s_blob_done);
+            break;
         case TX_LINE: {
             size_t len = strlen(it.text), off = 0;
             do {
@@ -154,6 +176,13 @@ void hci_send_line(const char *line)
     enqueue(&it);
 }
 
+void hci_send_blob(const uint8_t *data, size_t len)
+{
+    tx_item_t it = { .kind = TX_BLOB, .blob = data, .blob_len = len };
+    if (!s_txq || xQueueSend(s_txq, &it, pdMS_TO_TICKS(1000)) != pdPASS) return;
+    xSemaphoreTake(s_blob_done, portMAX_DELAY);
+}
+
 bool usb_hci_mounted(void)
 {
     return tud_mounted() && !tud_suspended();
@@ -175,6 +204,7 @@ void usb_hci_start(void)
         return;
     }
     s_txq = xQueueCreate(24, sizeof(tx_item_t));
+    s_blob_done = xSemaphoreCreateBinary();
     xTaskCreatePinnedToCore(tud_task_fn, "tud", 4096, NULL, 6, NULL, 0);
     xTaskCreatePinnedToCore(tx_task, "hci_tx", 4096, NULL, 5, NULL, 0);
     ESP_LOGI(TAG, "USB composite HID started (VID %04x PID %04x)", DECK_USB_VID, DECK_USB_PID);

@@ -53,3 +53,11 @@ Only apps with an audio session on the **default** output device are listed. Sta
 
 **`InvalidCastException: ... MMDeviceEnumeratorComObject to type 'MMDeviceEnumerator'`**
 A development note: if you mix your own `[ComImport]` class for `MMDeviceEnumerator` with NAudio's, .NET caches one RCW type per CLSID. Use one wrapper everywhere.
+
+## Claude page
+
+**Shows "Waiting for Claude Code"**
+Claude Code hasn't run the status line since P4 Deck was installed. Start a new Claude Code session (sessions read their settings when they start) and send a message. Check that `statusLine.command` in `%USERPROFILE%\.claude\settings.json` starts with `'C:/Program Files/P4Deck/P4Deck.exe'`. Plan limits are only reported on Pro, Max and Ultra plans, and only by Claude Code in a terminal: sessions in the Claude desktop app don't run a status line. Install the CLI (`winget install Anthropic.ClaudeCode`) and use `claude` once.
+
+**Flashing fails with `A serial exception error occurred: Write timeout`**
+The CH343 USB-serial bridge stopped responding mid-flash. Unplug both cables for a few seconds, plug them back in, and flash again.

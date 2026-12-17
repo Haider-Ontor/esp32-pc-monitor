@@ -44,7 +44,8 @@ Widgets are built once. The refresh timer only writes values. Lists (output devi
 Program (STA, tray icon)
  └─ DeckService worker thread (MTA)
      ├─ every 1 s: Sensors.Read() + CoreAudio + Mixer + ClaudeUsage.Latest → JSON → board
-     ├─ on HELLO / connect: launcher list + 13 icons (binary)
+     ├─ on HELLO / connect: launcher list + 14 icons (binary)
+     ├─ screenshots: SHOT:n → board snapshots the page → IMG → PNG
      ├─ commands from board (BlockingCollection): SETVOL, AUDIO, MIXVOL, MIXMUTE, ACTION
      └─ reader thread: HID input reports → frames → commands
 ```
@@ -56,7 +57,8 @@ Program (STA, tray icon)
 | `CoreAudio.cs` | Output devices, master volume/mute (NAudio); default device (IPolicyConfig) |
 | `Mixer.cs` | Per-app audio sessions (NAudio `AudioSessionManager`) |
 | `Icons.cs` | Shell icon extraction → 48×48 → `RGB565A8` |
-| `ClaudeUsage.cs` | 5-hour / 7-day plan utilisation, polled every 60 s |
+| `StatusLine.cs` | Claude Code status line mode: saves the plan limits Claude Code reports; registers/unregisters itself in Claude Code's settings |
+| `ClaudeUsage.cs` | Turns the saved limits into the board's `cl` object (reset countdowns, stale windows) |
 | `Config.cs` | `config.json`, `app:` Start-menu lookup, non-elevated launching |
 | `Installer.cs` | Program Files copy + logon task (`HighestAvailable`) |
 | `SelfTest.cs` | `--selftest <dir>`: icons as PNG, mixer and outputs as text |

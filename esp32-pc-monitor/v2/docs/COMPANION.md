@@ -6,8 +6,9 @@ Run `P4Deck.exe` and click **Yes**, then accept the Windows admin prompt. It:
 
 1. copies itself to `C:\Program Files\P4Deck\`
 2. creates `C:\ProgramData\P4Deck\` (config and log), writable by normal users
-3. registers the scheduled task **P4Deck**: at your logon, run elevated with no window and no time limit, also on battery
-4. starts it right away
+3. registers P4 Deck as Claude Code's status line (see *Claude limits* below)
+4. registers the scheduled task **P4Deck**: at your logon, run elevated with no window and no time limit, also on battery
+5. starts it right away
 
 Command-line equivalents:
 
@@ -17,10 +18,13 @@ Command-line equivalents:
 | `P4Deck.exe --uninstall` | Remove the task and stop it. Config and log are kept. |
 | `P4Deck.exe --run` | Run in the foreground (what the task does) |
 | `P4Deck.exe --selftest <dir>` | Dump icons, mixer and outputs for debugging |
+| `P4Deck.exe --statusline[-tee]` | Claude Code status line mode (registered by the installer) |
 
 ## Tray menu
 
-The tray icon has: connection status, **Edit launchers…**, **Reload launchers**, **Open log** and **Exit**.
+The tray icon has: connection status, **Edit launchers…**, **Reload launchers**, **Save screenshots**, **Open log** and **Exit**.
+
+**Save screenshots** has the board capture each page from its own frame buffer and writes `system.png`, `control.png`, `audio.png` and `claude.png` (800×480) to `C:\ProgramData\P4Deck\screenshots\`. Creating an empty file named `screenshots.request` in `C:\ProgramData\P4Deck\` does the same, which is handy from scripts.
 
 ## config.json
 
@@ -56,18 +60,25 @@ A v1-format config is backed up to `config.json.v1.bak` and replaced with the de
 
 ## Claude limits
 
-The SYSTEM page's Claude tile shows the same numbers as Claude Code's `/usage`: the rolling 5-hour session window and the 7-day weekly window.
+The CLAUDE page shows the rolling 5-hour session window and the 7-day weekly window, the same numbers Claude Code's `/usage` shows, plus the model and context-window use of your latest Claude Code session.
 
-- It reads the OAuth login that **Claude Code** stores in `%USERPROFILE%\.claude\.credentials.json`, or `%CLAUDE_CONFIG_DIR%` if set.
-- The token is sent only to `https://api.anthropic.com/api/oauth/usage`, once a minute.
-- This endpoint is what Claude Code itself uses. It isn't a documented public API and may change.
+**How the numbers get there.** Claude Code runs a [status line command](https://code.claude.com/docs/en/statusline) after each reply and passes it JSON that, on Pro, Max and Ultra plans, includes `rate_limits`. The installer registers P4 Deck as that command in `%USERPROFILE%\.claude\settings.json`:
 
-| Tile shows | Meaning |
+```
+'C:/Program Files/P4Deck/P4Deck.exe' --statusline-tee | <your previous status line command>
+```
+
+- `--statusline-tee` saves the limits to `C:\ProgramData\P4Deck\claude.json` and passes the input through unchanged, so a status line you already had keeps working. With no previous status line, P4 Deck uses `--statusline` and prints a short line such as `Claude 5h 34% · 7d 61%`.
+- P4 Deck never reads or stores a Claude login or token, and makes no requests to Anthropic.
+- Your previous setting is saved in `C:\ProgramData\P4Deck\statusline.previous.json`, and `settings.json` is backed up to `settings.json.p4deck.bak`. `P4Deck.exe --uninstall` puts the old status line back.
+- Claude Code reads `settings.json` when a session starts, so sessions that were already open before the install don't report.
+- Only Claude Code running in a terminal (the `claude` command, also inside VS Code or JetBrains terminals) runs a status line. Claude Code sessions in the Claude **desktop app** don't, so they never update the page. Hooks don't receive these numbers either, so a status line is the only official source.
+
+| Page shows | Meaning |
 |------------|---------|
-| `no login` | No Claude Code login on this PC. Run `claude` once and sign in. |
-| `open Claude` | The token has expired. Running Claude Code refreshes it. |
-| `offline` / `HTTP nnn` | Network or API error. The details are in the log. |
+| `Waiting for Claude Code` | No report yet. Start a Claude Code session and send a message. |
+| `Last report hh:mm` | When Claude Code last reported. Older numbers stay valid until their reset time; after a reset the gauge shows 0%. |
 
 ## Log
 
-`C:\ProgramData\P4Deck\p4deck.log` records connects and disconnects, launcher failures, icon failures and Claude-usage errors. It resets itself at 512 KB.
+`C:\ProgramData\P4Deck\p4deck.log` records connects and disconnects, launcher and icon failures, Claude usage state changes and screenshots. It resets itself at 512 KB.

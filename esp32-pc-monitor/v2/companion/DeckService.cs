@@ -32,6 +32,62 @@ sealed class DeckService
     public void Stop() => _cts.Cancel();
     public void ReloadConfig() => _cmds.Add("#reload");
 
+    /// Screenshots of every page, taken by the board itself, saved as PNG in ShotDir.
+    /// Also triggered by creating the file "screenshots.request" in the config folder.
+    public static string ShotDir => Path.Combine(Config.Dir, "screenshots");
+    static string ShotRequest => Path.Combine(Config.Dir, "screenshots.request");
+    static readonly string[] PageNames = { "system", "control", "audio", "claude" };
+    readonly AutoResetEvent _shotDone = new(false);
+    int _shotBusy;
+
+    public void RequestScreenshots()
+    {
+        if (Interlocked.Exchange(ref _shotBusy, 1) == 1) return;
+        new Thread(() =>
+        {
+            try
+            {
+                Directory.CreateDirectory(ShotDir);
+                for (int p = 0; p < PageNames.Length; p++)
+                {
+                    _shotDone.Reset();
+                    Send(Encoding.ASCII.GetBytes($"SHOT:{p}"));
+                    if (!_shotDone.WaitOne(TimeSpan.FromSeconds(60))) { Log.Write($"screenshot {PageNames[p]}: timed out"); break; }
+                }
+                Send(Encoding.ASCII.GetBytes("SHOT:99"));     // back to the first page
+                Log.Write($"screenshots saved to {ShotDir}");
+            }
+            catch (Exception e) { Log.Write($"screenshots: {e.Message}"); }
+            finally { _shotBusy = 0; }
+        }) { IsBackground = true, Name = "shots" }.Start();
+    }
+
+    void SaveShot(byte[] m)
+    {
+        int page = m[3], w = m[4] | (m[5] << 8);
+        if (w == 0 || page >= PageNames.Length) return;
+        int h = (m.Length - 6) / (w * 2);
+        using var bmp = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        var bd = bmp.LockBits(new System.Drawing.Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.WriteOnly, bmp.PixelFormat);
+        var row = new byte[bd.Stride];
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int i = 6 + (y * w + x) * 2;
+                int c = m[i] | (m[i + 1] << 8);
+                int r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+                row[x * 3] = (byte)((b << 3) | (b >> 2));
+                row[x * 3 + 1] = (byte)((g << 2) | (g >> 4));
+                row[x * 3 + 2] = (byte)((r << 3) | (r >> 2));
+            }
+            System.Runtime.InteropServices.Marshal.Copy(row, 0, bd.Scan0 + y * bd.Stride, row.Length);
+        }
+        bmp.UnlockBits(bd);
+        bmp.Save(Path.Combine(ShotDir, PageNames[page] + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+        _shotDone.Set();
+    }
+
     void SetConnected(bool c)
     {
         if (c == Connected) return;
@@ -81,6 +137,7 @@ sealed class DeckService
             }
             next = DateTime.UtcNow.AddSeconds(1);
             if (_stream == null) continue;
+            if (File.Exists(ShotRequest)) { try { File.Delete(ShotRequest); } catch { } RequestScreenshots(); }
 
             try
             {
@@ -161,6 +218,12 @@ sealed class DeckService
                 msg.AddRange(buf.AsSpan(2, len).ToArray());
                 if ((buf[1] & 0x80) == 0)
                 {
+                    if (msg.Count > 6 && msg[0] == 'I' && msg[1] == 'M' && msg[2] == 'G')
+                    {
+                        try { SaveShot(msg.ToArray()); } catch (Exception e) { Log.Write($"screenshot: {e.Message}"); }
+                        msg.Clear();
+                        continue;
+                    }
                     var text = Encoding.UTF8.GetString(msg.ToArray()).Trim();
                     msg.Clear();
                     if (text.Length > 0) _cmds.Add(text);
@@ -177,6 +240,7 @@ sealed class DeckService
         var sources = new List<(int slot, string? src)>();
         for (int i = 0; i < Math.Min(8, launchers.Count); i++) sources.Add((i, Config.IconSource(launchers[i])));
         for (int i = 0; i < Config.ShortcutIcons.Length; i++) sources.Add((8 + i, Config.Resolve(Config.ShortcutIcons[i])));
+        sources.Add((13, Config.Resolve("app:Claude")));       // logo on the CLAUDE page
         foreach (var (slot, src) in sources)
         {
             if (src == null || _stream == null) continue;

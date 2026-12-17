@@ -47,11 +47,13 @@ A message is the payload of consecutive frames, up to and including the first fr
 
 | Key | Meaning |
 |-----|---------|
-| `cpu` `gpu0` `gpu1` `ram` `net` `bat` `dsk` `vol` `clk` `dat` | Same as v1 (see [v1 PROTOCOL.md](../../docs/PROTOCOL.md)). `null` means not measured. |
+| `cpu` `gpu0` `gpu1` `ram` `net` `bat` `dsk` `vol` `clk` `dat` | Same as v1 (see v1's PROTOCOL.md). `null` means not measured. |
 | `mix` | Per-app sessions on the default output: `[pid, name, volume 0-100, muted]`, at most 8, active first |
 | `cl.s` / `cl.w` | Claude 5-hour session and 7-day weekly utilisation, in % |
 | `cl.sr` / `cl.wr` | Session reset countdown and weekly reset day/time, preformatted |
-| `cl.e` | Present instead when unavailable: `no login`, `open Claude`, `offline`, `HTTP nnn` |
+| `cl.mn` / `cl.m` | Model and context-window use (%) of the latest Claude Code session |
+| `cl.u` | Local time of Claude Code's last report |
+| `cl.e` | Present instead when unavailable: `no data` |
 
 ### Sent when it changes, and on every HELLO
 
@@ -62,13 +64,17 @@ A message is the payload of consecutive frames, up to and including the first fr
 
 These keys ride inside the stats object of the same tick.
 
+### Screenshots
+
+`SHOT:<page>` (text, pages 0-3) makes the board switch to that page, wait for it to render, and reply with an `IMG` message (below). `SHOT:99` returns to the first page.
+
 ### Icons (binary, after `btn`)
 
 ```
 "ICN"  slot(1)  w(1)=48  h(1)=48  pixels(6912)
 ```
 
-`slot` 0-7 is launchers in `btn` order; 8-12 is the fixed shortcuts (Task Manager, Explorer, Desktop, Snip, Lock). Pixels are LVGL **RGB565A8**: 48×48 little-endian RGB565 followed by 48×48 alpha bytes, with straight (non-premultiplied) alpha.
+`slot` 0-7 is launchers in `btn` order; 8-12 is the fixed shortcuts (Task Manager, Explorer, Desktop, Snip, Lock); 13 is the Claude logo for the CLAUDE page. Pixels are LVGL **RGB565A8**: 48×48 little-endian RGB565 followed by 48×48 alpha bytes, with straight (non-premultiplied) alpha.
 
 ## Board → PC (text)
 
@@ -80,5 +86,6 @@ These keys ride inside the stats object of the same tick.
 | `MIXVOL:<pid>:<0-100>` | Set one app's volume |
 | `MIXMUTE:<pid>` | Toggle one app's mute |
 | `ACTION:<id>` | Run the launcher with this id from `config.json` |
+| `IMG` page(1) w(2, LE) + pixels | Binary reply to `SHOT`: the screen as RGB565 little-endian, `w` wide; height = (length - 6) / (2·w) |
 
 Master mute and ± use HID consumer keys (interface 0), so they work without the companion.

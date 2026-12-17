@@ -67,6 +67,7 @@ static class Installer
         File.Delete(tmp);
         if (rc != 0) return rc;
         RunHidden("schtasks.exe", $"/Run /TN {TaskName}");
+        StatusLine.Register();
         Log.Write("installed");
         return 0;
     }
@@ -78,6 +79,7 @@ static class Installer
         RunHidden("schtasks.exe", $"/Delete /F /TN {TaskName}");
         foreach (var p in Process.GetProcessesByName("P4Deck").Where(p => p.Id != Environment.ProcessId))
             try { p.Kill(); } catch { }
+        StatusLine.Unregister();
         Log.Write("uninstalled (config.json and log kept)");
         return 0;
     }
