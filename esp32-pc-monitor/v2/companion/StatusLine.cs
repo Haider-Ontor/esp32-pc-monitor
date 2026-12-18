@@ -56,18 +56,18 @@ static class StatusLine
             && cw.TryGetProperty("used_percentage", out var cu) && cu.ValueKind == JsonValueKind.Number)
             o["ctx"] = cu.GetDouble();
 
-        // Keep the last known limits when this update has none (they appear after the first reply).
-        if (o["five_hour"] == null && o["seven_day"] == null && File.Exists(DataFile))
-        {
-            try
-            {
-                var old = JsonNode.Parse(File.ReadAllText(DataFile)) as JsonObject;
-                foreach (var k in new[] { "five_hour", "seven_day", "lt" })
-                    if (old?[k] != null) o[k] = old[k]!.DeepClone();
-            }
-            catch { }
-        }
-        else o["lt"] = o["t"]!.DeepClone();       // time the limits were last seen
+        // Claude Code re-runs the status line (every refreshInterval) with the limits of its last
+        // reply, which can be older than ClaudeCheck's. Only take limits that changed since the
+        // status line last reported them; otherwise keep what's in the file.
+        string sl = (o["five_hour"]?.ToJsonString() ?? "") + "|" + (o["seven_day"]?.ToJsonString() ?? "");
+        JsonObject? old = null;
+        try { if (File.Exists(DataFile)) old = JsonNode.Parse(File.ReadAllText(DataFile)) as JsonObject; } catch { }
+        bool fresh = (o["five_hour"] != null || o["seven_day"] != null) && sl != old?["sl"]?.GetValue<string>();
+        if (fresh) o["lt"] = o["t"]!.DeepClone();       // time the limits were last seen
+        else if (old != null)
+            foreach (var k in new[] { "five_hour", "seven_day", "lt" })
+                if (old[k] != null) o[k] = old[k]!.DeepClone(); else o.Remove(k);
+        o["sl"] = fresh ? sl : old?["sl"]?.DeepClone() ?? sl;
 
         Directory.CreateDirectory(Config.Dir);
         var tmp = DataFile + ".tmp";

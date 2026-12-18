@@ -31,6 +31,27 @@ sealed class DeckService
 
     public void Stop() => _cts.Cancel();
     public void ReloadConfig() => _cmds.Add("#reload");
+
+    // ---------------------------------------------------------------- video recording
+    static string RecordRequest => Path.Combine(Config.Dir, "record.request");
+    static string RecordStop => Path.Combine(Config.Dir, "record.stop");
+    public bool Recording => Recorder.Active != null;
+
+    public void StartRecording()
+    {
+        var r = Recorder.Start();
+        Log.Write($"video: recording to {r.Dir}");
+        _cmds.Add("#streamon");
+    }
+
+    public void StopRecording()
+    {
+        var r = Recorder.Active;
+        if (r == null) return;
+        _cmds.Add("#streamoff");
+        Log.Write($"video: stopped, {r.Frames} frames ({r.Damaged} damaged and resent)");
+        r.Stop();
+    }
     public string? BoardVersion { get; private set; }
 
     // ---------------------------------------------------------------- firmware update
@@ -49,6 +70,18 @@ sealed class DeckService
         if (BitConverter.ToUInt32(b, 0x20) != 0xABCD5432) return "not an app image (use build\\p4_deck.bin, not the merged release .bin)";
         var name = Encoding.ASCII.GetString(b, 0x50, 32).TrimEnd('\0');
         return name == "p4_deck" ? null : $"firmware is for \"{name}\", not p4_deck";
+    }
+
+    static uint Crc32(byte[] b, int off, int n)
+    {
+        // Same as esp_rom_crc32_le(0, ...): reflected, polynomial 0xEDB88320, init/xorout ~0.
+        uint c = 0xFFFFFFFF;
+        for (int i = off; i < off + n; i++)
+        {
+            c ^= b[i];
+            for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (uint)-(int)(c & 1));
+        }
+        return ~c;
     }
 
     public static string ImageVersion(byte[] b) => Encoding.ASCII.GetString(b, 0x30, 32).TrimEnd('\0');
@@ -88,21 +121,42 @@ sealed class DeckService
         Expect("OTA:READY", 120);                         // erasing the slot takes a while
         const int Chunk = 4000;
         int lastPct = -10;
-        for (int off = 0; off < img.Length; off += Chunk)
+        // Firmware before 2.3.0 takes chunks without offset and CRC, and can't recover a lost one.
+        bool legacy = Version.TryParse(BoardVersion, out var bv) && bv < new Version(2, 3, 0);
+        if (legacy) Log.Write($"board runs {BoardVersion}: using the original update format");
+        int off = 0, retries = 0;
+        while (off < img.Length)
         {
             int n = Math.Min(Chunk, img.Length - off);
-            var m = new byte[3 + n];
+            int hdr = legacy ? 3 : 11;
+            var m = new byte[hdr + n];
             m[0] = (byte)'O'; m[1] = (byte)'T'; m[2] = (byte)'D';
-            Array.Copy(img, off, m, 3, n);
+            if (!legacy)
+            {
+                BitConverter.GetBytes(off).CopyTo(m, 3);
+                BitConverter.GetBytes(Crc32(img, off, n)).CopyTo(m, 7);
+            }
+            Array.Copy(img, off, m, hdr, n);
             Send(m);
-            var ack = Expect("OTA:ACK:", 30);
-            if (ack[8..] != (off + n).ToString()) throw new IOException($"board acknowledged {ack[8..]} bytes, expected {off + n}");
-            int pct = (int)((off + n) * 100L / img.Length);
+            // The board answers ACK:<bytes it has> or NAK:<offset it needs>; either way, carry on
+            // from there. No answer (a lost chunk or reply): send it again.
+            string? r = null;
+            if (_ota.TryTake(out var got, TimeSpan.FromSeconds(_ble ? 8 : 4))) r = got;
+            if (r != null && r.StartsWith("OTA:ERR")) throw new IOException("board: " + r[8..]);
+            if (r != null && (r.StartsWith("OTA:ACK:") || r.StartsWith("OTA:NAK:")) && int.TryParse(r[8..], out int have) && have <= img.Length)
+            {
+                if (r.StartsWith("OTA:NAK:")) { retries++; Log.Write($"firmware update: chunk at {off} lost on the way, resending"); }
+                off = have;
+            }
+            else if (legacy) throw new TimeoutException("no reply (waiting for OTA:ACK:)");
+            else { retries++; Log.Write($"firmware update: no answer for chunk at {off}, resending"); }
+            if (retries > 40) throw new IOException("too many resends; the link is unreliable");
+            int pct = (int)(off * 100L / img.Length);
             if (pct >= lastPct + 10) { Log.Write($"firmware update {pct}%"); lastPct = pct; }
         }
         Send(Encoding.ASCII.GetBytes("OTA:END"));
         Expect("OTA:OK", 60);
-        return $"Board updated to {ver} over {link}; it is restarting.";
+        return $"Board updated to {ver} over {(link == Link ? link : $"{link}, then {Link}")}; it is restarting.";
     }
 
     /// Screenshots of every page, taken by the board itself, saved as PNG in ShotDir.
@@ -240,8 +294,21 @@ sealed class DeckService
         }
     }
 
+    /// config.json "link": "auto" (default: USB when plugged in, else Bluetooth), "usb" or "bluetooth".
+    static string LinkPref()
+    {
+        try
+        {
+            using var d = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Config.FilePath));
+            if (d.RootElement.TryGetProperty("link", out var v) && v.GetString() is string s) return s.ToLowerInvariant();
+        }
+        catch { }
+        return "auto";
+    }
+
     List<HidDevice> Candidates() =>
         DeviceList.Local.GetHidDevices()
+            .Where(d => LinkPref() switch { "usb" => !IsBle(d), "bluetooth" => IsBle(d), _ => true })
             .Where(d => IsBle(d) ? IsDeckBle(d) : d.VendorID == Vid && d.ProductID == Pid)
             .Where(d => { try { return d.GetMaxOutputReportLength() == ReportLen && d.GetMaxInputReportLength() == ReportLen; } catch { return false; } })
             .OrderBy(IsBle).ToList();
@@ -280,6 +347,7 @@ sealed class DeckService
                     r.Start();
                     Log.Write($"linked over {Link}");
                     try { Send(Encoding.ASCII.GetBytes("VER")); } catch { }
+                    if (Recorder.Active != null) _cmds.Add("#streamon");
                 }
             }
 
@@ -293,7 +361,11 @@ sealed class DeckService
             next = DateTime.UtcNow.AddSeconds(1);
             if (_stream == null) continue;
             if (_otaBusy == 1) continue;                  // the update owns the link
+            var pref = LinkPref();
+            if ((pref == "usb" && _ble) || (pref == "bluetooth" && !_ble)) { Log.Write($"link set to {pref} in config.json, switching"); Drop(); continue; }
             if (File.Exists(FirmwareDrop)) UpdateFirmware(FirmwareDrop, deleteAfter: true);
+            if (File.Exists(RecordRequest)) { try { File.Delete(RecordRequest); } catch { } StartRecording(); }
+            if (File.Exists(RecordStop)) { try { File.Delete(RecordStop); } catch { } StopRecording(); }
             if (File.Exists(ShotRequest)) { try { File.Delete(ShotRequest); } catch { } RequestScreenshots(); }
 
             try
@@ -339,9 +411,11 @@ sealed class DeckService
         if (cmd == "#rescan")
         {
             // Switch from Bluetooth to USB as soon as the cable is plugged in.
-            if (_ble && _stream != null && Candidates().Any(d => !IsBle(d))) { Log.Write("USB plugged in, switching from Bluetooth"); Drop(); }
+            if (_ble && _stream != null && LinkPref() == "auto" && Candidates().Any(d => !IsBle(d))) { Log.Write("USB plugged in, switching from Bluetooth"); Drop(); }
             return;
         }
+        if (cmd == "#keyframe" || cmd == "#streamon") { Send(Encoding.ASCII.GetBytes("STREAM:1")); return; }
+        if (cmd == "#streamoff") { Send(Encoding.ASCII.GetBytes("STREAM:0")); return; }
         if (cmd.StartsWith("VER:")) { Log.Write($"board firmware {cmd[4..]} ({Link})"); BoardVersion = cmd[4..]; return; }
         if (cmd == "#reload") { launchers = Config.Load(); Config.ForgetApps(); sendFull = true; return; }
         if (cmd.StartsWith("MIXVOL:"))
@@ -389,7 +463,7 @@ sealed class DeckService
     void Reader(HidStream s)
     {
         var buf = new byte[ReportLen];
-        var msg = new List<byte>();
+        var msg = new MemoryStream();
         try
         {
             while (!_cts.IsCancellationRequested)
@@ -397,17 +471,29 @@ sealed class DeckService
                 int n = s.Read(buf, 0, buf.Length);
                 if (n < 2) continue;
                 int len = Math.Min(buf[1] & 0x3F, n - 2);
-                msg.AddRange(buf.AsSpan(2, len).ToArray());
+                msg.Write(buf, 2, len);
                 if ((buf[1] & 0x80) == 0)
                 {
-                    if (msg.Count > 6 && msg[0] == 'I' && msg[1] == 'M' && msg[2] == 'G')
+                    var b = msg.ToArray();
+                    msg.SetLength(0);
+                    if (b.Length > 6 && b[0] == 'I' && b[1] == 'M' && b[2] == 'G')
                     {
-                        try { SaveShot(msg.ToArray()); } catch (Exception e) { Log.Write($"screenshot: {e.Message}"); }
-                        msg.Clear();
+                        try { SaveShot(b); } catch (Exception e) { Log.Write($"screenshot: {e.Message}"); }
                         continue;
                     }
-                    var text = Encoding.UTF8.GetString(msg.ToArray()).Trim();
-                    msg.Clear();
+                    if (b.Length > 16 && b[0] == 'V' && b[1] == 'I' && b[2] == 'D')
+                    {
+                        var rec = Recorder.Active;
+                        if (rec == null) { _cmds.Add("#streamoff"); continue; }
+                        if (!rec.Frame(b)) { Log.Write("video: frame damaged in transfer, asking for a keyframe"); _cmds.Add("#keyframe"); }
+                        continue;
+                    }
+                    if (b.Length > 3 && b[0] == 'L' && b[1] == 'O' && b[2] == 'G')
+                    {
+                        Recorder.Active?.BoardLog(b);
+                        continue;
+                    }
+                    var text = Encoding.UTF8.GetString(b).Trim();
                     if (text.StartsWith("OTA:")) _ota.Add(text);
                     else if (text.Length > 0) _cmds.Add(text);
                 }

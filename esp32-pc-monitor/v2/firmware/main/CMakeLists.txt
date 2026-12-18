@@ -1,4 +1,4 @@
-idf_component_register(SRCS "main.c" "usb_hci.c" "ble_hid.c" "link.c" "ui.c"
+idf_component_register(SRCS "main.c" "usb_hci.c" "ble_hid.c" "stream.c" "link.c" "ui.c"
                        INCLUDE_DIRS "." "tusb"
                        REQUIRES json esp_timer usb nvs_flash bt esp_hid app_update)
 

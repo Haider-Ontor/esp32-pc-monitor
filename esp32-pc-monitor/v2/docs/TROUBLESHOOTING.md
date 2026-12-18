@@ -74,8 +74,8 @@ A development note: if you mix your own `[ComImport]` class for `MMDeviceEnumera
 
 ## Claude page
 
-**Shows "Waiting for Claude Code"**
-Claude Code hasn't run the status line since P4 Deck was installed. Start a new Claude Code session (sessions read their settings when they start) and send a message. Check that `statusLine.command` in `%USERPROFILE%\.claude\settings.json` starts with `'C:/Program Files/P4Deck/P4Deck.exe'`. Plan limits are only reported on Pro, Max and Ultra plans, and only by Claude Code in a terminal: sessions in the Claude desktop app don't run a status line. Install the CLI (`winget install Anthropic.ClaudeCode`) and use `claude` once.
+**Shows "Waiting for Claude Code", or the numbers don't change**
+Open the log (tray → Open log) and look for `claude check:` lines. `CLI not found`: install it with `winget install Anthropic.ClaudeCode`. `no limits in the reply`: run `claude` once in a terminal and sign in. Plan limits are only reported on Pro, Max and Ultra plans. `claudeCheckMinutes` set to `0` in config.json turns the checks off. Tray → **Refresh Claude usage** checks immediately.
 
 **Flashing fails with `A serial exception error occurred: Write timeout`**
 The CH343 USB-serial bridge stopped responding mid-flash. Unplug both cables for a few seconds, plug them back in, and flash again.

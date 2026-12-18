@@ -12,7 +12,7 @@ static tusb_desc_device_t const desc_device = {
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor = DECK_USB_VID,
     .idProduct = DECK_USB_PID,
-    .bcdDevice = 0x0100,
+    .bcdDevice = 0x0230,      /* bumped when descriptors change, so Windows re-reads them */
     .iManufacturer = 1,
     .iProduct = 2,
     .iSerialNumber = 3,
@@ -61,7 +61,7 @@ uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
 
 static uint8_t const desc_fs_configuration[] = { DECK_CONFIG(1) };      /* 1 ms */
 #if TUD_OPT_HIGH_SPEED
-static uint8_t const desc_hs_configuration[] = { DECK_CONFIG(4) };      /* 2^(4-1) * 125us = 1 ms */
+static uint8_t const desc_hs_configuration[] = { DECK_CONFIG(1) };      /* every 125 us microframe: up to 512 KB/s */
 static uint8_t desc_other_speed_config[CONFIG_TOTAL_LEN];
 
 static tusb_desc_device_qualifier_t const desc_device_qualifier = {

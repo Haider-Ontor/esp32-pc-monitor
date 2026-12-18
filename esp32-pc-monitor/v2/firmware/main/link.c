@@ -7,7 +7,9 @@
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "cJSON.h"
+#include "stream.h"
 #include "esp_ota_ops.h"
+#include "esp_rom_crc.h"
 #include "esp_app_desc.h"
 #include "esp_system.h"
 #include "link.h"
@@ -55,14 +57,32 @@ static void ota_cmd(const char *m, size_t n)
         s_ota_pct = 0;
         esp_err_t e = esp_ota_begin(s_ota_part, s_ota_size, &s_ota);
         if (e) { s_ota = 0; ota_fail("begin", e); return; }
+        ESP_LOGI(TAG, "firmware update: %u KB into %s", (unsigned)(s_ota_size / 1024), s_ota_part->label);
         hci_send_line("OTA:READY");
     } else if (n > 3 && !memcmp(m, "OTD", 3)) {
+        /* "OTD" offset(4) crc32(4) data. A chunk can be lost or damaged on a busy radio: answer
+         * NAK with the offset we need, and re-ACK a chunk we already have. */
         if (!s_ota) { hci_send_line("OTA:ERR:not started"); return; }
-        esp_err_t e = esp_ota_write(s_ota, m + 3, n - 3);
-        if (e) { ota_fail("write", e); return; }
-        s_ota_done += n - 3;
-        s_ota_pct = (int)(s_ota_done * 100 / s_ota_size);
         char b[32];
+        uint32_t off, crc;
+        if (n < 11) { snprintf(b, sizeof b, "OTA:NAK:%u", (unsigned)s_ota_done); hci_send_line(b); return; }
+        memcpy(&off, m + 3, 4);
+        memcpy(&crc, m + 7, 4);
+        const uint8_t *data = (const uint8_t *)m + 11;
+        size_t len = n - 11;
+        if (off + len <= s_ota_done) { snprintf(b, sizeof b, "OTA:ACK:%u", (unsigned)s_ota_done); hci_send_line(b); return; }
+        if (off != s_ota_done || esp_rom_crc32_le(0, data, len) != crc) {
+            ESP_LOGW(TAG, "firmware update: chunk at %u damaged or out of order, asking again", (unsigned)off);
+            snprintf(b, sizeof b, "OTA:NAK:%u", (unsigned)s_ota_done);
+            hci_send_line(b);
+            return;
+        }
+        esp_err_t e = esp_ota_write(s_ota, data, len);
+        if (e) { ota_fail("write", e); return; }
+        s_ota_done += len;
+        int pct = (int)(s_ota_done * 100 / s_ota_size);
+        if (pct / 10 != s_ota_pct / 10) ESP_LOGI(TAG, "firmware update: %d%% (%u KB) written to %s", pct, (unsigned)(s_ota_done / 1024), s_ota_part->label);
+        s_ota_pct = pct;
         snprintf(b, sizeof b, "OTA:ACK:%u", (unsigned)s_ota_done);
         hci_send_line(b);
     } else if (!strcmp(m, "OTA:END")) {
@@ -74,6 +94,7 @@ static void ota_cmd(const char *m, size_t n)
         e = esp_ota_set_boot_partition(s_ota_part);
         if (e) { ota_fail("set boot", e); return; }
         s_ota_pct = 100;
+        ESP_LOGI(TAG, "firmware update verified, restarting into %s", s_ota_part->label);
         hci_send_line("OTA:OK");
         vTaskDelay(pdMS_TO_TICKS(1500));
         esp_restart();
@@ -239,6 +260,7 @@ static void link_task(void *arg)
             else if (n > 3 && !memcmp(s_buf, "ICN", 3)) icon((const uint8_t *)s_buf, n);
             else if (!strncmp(s_buf, "PING", 4)) hci_send_line("PONG");
             else if (!strncmp(s_buf, "SHOT:", 5)) s_shot = atoi(s_buf + 5);
+            else if (!strncmp(s_buf, "STREAM:", 7)) stream_set(s_buf[7] == '1');
             else if (!strncmp(s_buf, "OTA:", 4) || (n > 3 && !memcmp(s_buf, "OTD", 3))) ota_cmd(s_buf, n);
             else if (!strcmp(s_buf, "VER")) {
                 char b[48];
