@@ -8,7 +8,7 @@ Waveshare **ESP32-P4-WIFI6-Touch-LCD-4.3**, 800×480. Connects over **one USB-C 
 
 [![P4 Deck promo video, playing](esp32-pc-monitor/v2/docs/video/p4deck-promo.webp)](esp32-pc-monitor/v2/docs/video/p4deck-promo.mp4)
 
-<sub>The loop plays by itself (36 s, 1920×1080). Everything on the screen is recorded from the board itself; the white rings are real touches.</sub>
+<sub>The loop plays by itself; click it for the full video with sound (39 s, 1920×1080 at 60 fps). Everything on the screen is recorded from the board itself; the white rings are real touches.</sub>
 
 <table>
 <tr>
