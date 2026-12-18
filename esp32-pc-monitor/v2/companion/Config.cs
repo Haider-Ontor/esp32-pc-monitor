@@ -136,6 +136,7 @@ static class Log
                 var p = Path.Combine(Config.Dir, "p4deck.log");
                 if (File.Exists(p) && new FileInfo(p).Length > 512 * 1024) File.Delete(p);
                 File.AppendAllText(p, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {msg}\r\n");
+                Recorder.Active?.Event("pc", msg);
             }
         }
         catch { }

@@ -1,0 +1,10 @@
+{
+  "fps": 30,
+  "chapters": [
+    {"rec": "C:/ProgramData/P4Deck/recordings/20261218-005328", "from": "00:59:54.15", "to": "00:59:58", "speed": 1,   "link": "Bluetooth", "title": "Live dashboard"},
+    {"rec": "C:/ProgramData/P4Deck/recordings/20261218-005328", "from": "00:59:59",    "to": "01:00:15", "speed": 2.5, "link": "Bluetooth", "title": "Touch"},
+    {"rec": "C:/ProgramData/P4Deck/recordings/20261218-005328", "from": "01:00:29",    "to": "01:00:34", "speed": 2,   "link": "Bluetooth", "title": "USB-C plugged in"},
+    {"rec": "C:/ProgramData/P4Deck/recordings/20261218-005328", "from": "01:00:34",    "to": "01:01:00", "speed": 8,   "link": "Bluetooth", "title": "Wired firmware update"},
+    {"rec": "C:/ProgramData/P4Deck/recordings/20261218-010922", "from": "01:09:29",    "to": "01:11:09", "speed": 25,  "link": "Bluetooth", "title": "Wireless firmware update"}
+  ]
+}

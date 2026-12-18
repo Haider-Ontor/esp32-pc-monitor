@@ -24,7 +24,15 @@ Command-line equivalents:
 
 The tray icon has: connection status (with the link, USB or Bluetooth), **Edit launchers…**, **Reload launchers**, **Save screenshots**, **Update firmware…**, **Open log** and **Exit**.
 
+**Refresh Claude usage** runs the Claude check now (see below).
+
+**Record video** streams the board's screen, touches and log into `C:\ProgramData\P4Deck\recordings\<time>\` until you pick **Stop recording** (or create `record.request` / `record.stop` in `C:\ProgramData\P4Deck\`). The board sends only what changed since the previous frame, up to 10 frames a second: about 9 fps over Bluetooth and more over USB. Turn a recording into a video with `python tools/make_video.py story.json out.mp4` (needs Python with Pillow and numpy, and ffmpeg); `tools/story.json` is the script of the demo video.
+
 **Update firmware…** sends a firmware image to the board over whichever link is up. Pick `p4_deck.bin` (the app binary from the release or `firmware/build/`, not the merged flash image; the companion refuses anything else). It takes about 30 s over USB and about 65 s over Bluetooth; the board shows progress, restarts into the new firmware and reconnects. Copying the file to `C:\ProgramData\P4Deck\firmware.bin` does the same (the file is deleted afterwards).
+
+## Choosing the link
+
+`"link"` in config.json picks the link: `"auto"` (default: USB when plugged in, otherwise Bluetooth), `"usb"` or `"bluetooth"`. With `"bluetooth"` the companion uses Bluetooth even with the USB cable in, for example to try a wireless update while the cable powers the board.
 
 ## Finding the board
 
@@ -68,7 +76,18 @@ A v1-format config is backed up to `config.json.v1.bak` and replaced with the de
 
 The CLAUDE page shows the rolling 5-hour session window and the 7-day weekly window, the same numbers Claude Code's `/usage` shows, plus the model and context-window use of your latest Claude Code session.
 
-**How the numbers get there.** Claude Code runs a [status line command](https://code.claude.com/docs/en/statusline) after each reply and passes it JSON that, on Pro, Max and Ultra plans, includes `rate_limits`. The installer registers P4 Deck as that command in `%USERPROFILE%\.claude\settings.json`:
+**How the numbers get there.** Two sources, both from Claude Code itself:
+
+1. **A check through the Claude Code CLI** (the main source). In print mode with `--output-format stream-json`, Claude Code emits a `rate_limit_event` with the 5-hour and 7-day utilization and reset times. The companion runs
+
+   ```
+   claude -p ok --model haiku --max-turns 1 --output-format stream-json --verbose --safe-mode
+          --tools "" --strict-mcp-config --disable-slash-commands --no-session-persistence
+          --system-prompt "Reply ok."      (with ENABLE_CLAUDEAI_MCP_SERVERS=false)
+   ```
+
+   in `C:\ProgramData\P4Deck\claude-check\`. Safe mode and the other flags keep plugins, MCP servers, connectors, skills and tools out of the request, so a check costs about 900 tokens of Haiku and takes about 2 s. Nothing is saved as a session. It runs at start, within 5 minutes of Claude Code activity (any change under `%USERPROFILE%\.claude\projects`, which includes the desktop app's Code tab), and every `claudeCheckMinutes` (config.json, default 30; `0` turns checks off). Tray → **Refresh Claude usage** checks now. The CLI is found in `%USERPROFILE%\.local\bin`, the WinGet package folder or `PATH`.
+2. **Claude Code's status line**, after each reply in a terminal session. Claude Code runs a [status line command](https://code.claude.com/docs/en/statusline) after each reply and passes it JSON that, on Pro, Max and Ultra plans, includes `rate_limits`. The installer registers P4 Deck as that command in `%USERPROFILE%\.claude\settings.json`:
 
 ```
 'C:/Program Files/P4Deck/P4Deck.exe' --statusline-tee | <your previous status line command>
@@ -78,12 +97,12 @@ The CLAUDE page shows the rolling 5-hour session window and the 7-day weekly win
 - P4 Deck never reads or stores a Claude login or token, and makes no requests to Anthropic.
 - Your previous setting is saved in `C:\ProgramData\P4Deck\statusline.previous.json`, and `settings.json` is backed up to `settings.json.p4deck.bak`. `P4Deck.exe --uninstall` puts the old status line back.
 - Claude Code reads `settings.json` when a session starts, so sessions that were already open before the install don't report.
-- Only Claude Code running in a terminal (the `claude` command, also inside VS Code or JetBrains terminals) runs a status line. Claude Code sessions in the Claude **desktop app** don't, so they never update the page. Hooks don't receive these numbers either, so a status line is the only official source.
+- Only Claude Code running in a terminal (the `claude` command, also inside VS Code or JetBrains terminals) runs a status line; desktop-app sessions don't, which is why the CLI check exists. Claude Code re-runs the status line every `refreshInterval` with the limits of its last reply, so P4 Deck only takes status-line limits that changed since its previous report; older ones never overwrite a newer check.
 
 | Page shows | Meaning |
 |------------|---------|
-| `Waiting for Claude Code` | No report yet. Start a Claude Code session and send a message. |
-| `Last report hh:mm` | When Claude Code last reported. Older numbers stay valid until their reset time; after a reset the gauge shows 0%. |
+| `Waiting for Claude Code` | No report yet: the CLI isn't installed or signed in. Install it and run `claude` once. |
+| `Last report hh:mm` | Time of the last check or status line report. Numbers stay valid until their reset time; after a reset the gauge shows 0%. |
 
 ## Log
 

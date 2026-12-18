@@ -13,7 +13,7 @@
 | 0 | HID: keyboard (report 1) + consumer control (report 2) | IN 0x81 | Keystrokes and media keys. Needs no software. |
 | 1 | HID: vendor page `0xFF00`, 64-byte input/output, no report ID | OUT 0x02, IN 0x82 | Companion data channel |
 
-Polling interval is 1 ms at both speeds (`bInterval` 1 at FS, 4 at HS).
+Polling interval is 1 ms at Full Speed (`bInterval` 1) and 125 µs at High Speed (`bInterval` 1), so the data channel moves up to 512 KB/s at High Speed.
 
 The companion finds the data interface as the `303A:4D44` HID whose max input and output report length is **65** (64 bytes plus Windows' report-ID byte).
 
@@ -113,10 +113,25 @@ The board has two 8 MB app slots (`ota_0`, `ota_1`). An update writes the inacti
 | PC | Board |
 |----|-------|
 | `OTA:BEGIN:<size>` | erases what's needed in the inactive slot, then `OTA:READY` |
-| `OTD` + up to 4000 bytes of the image (binary) | writes them, then `OTA:ACK:<bytes so far>` |
-| … repeated, one chunk per ACK … | |
+| `OTD` offset(4, LE) crc32(4, LE) + up to 4000 bytes of the image (binary) | checks offset and CRC, writes, then `OTA:ACK:<bytes so far>`; a damaged or out-of-order chunk gets `OTA:NAK:<offset needed>` |
+| … repeated, one chunk per answer, continuing from the offset the board gave … | |
 | `OTA:END` | checks the image (header, checksum, SHA-256), makes it the boot slot, `OTA:OK`, restarts |
 
-Any failure answers `OTA:ERR:<reason>`, and the running firmware stays. The image is the app binary (`build/p4_deck.bin`, magic `0xE9`, app-description magic `0xABCD5432`, project name `p4_deck`), not the merged flash image. Rollback is enabled: a new image that doesn't reach a working UI on first boot is abandoned at the next reset and the previous slot boots again. While an update runs the board shows a progress overlay.
+The companion resends a chunk that gets no answer (4 s over USB, 8 s over Bluetooth), so a lost report only costs a resend. The CRC is the standard CRC-32 (`esp_rom_crc32_le(0, …)`). Firmware before 2.3.0 takes `OTD` + data with no offset or CRC; the companion uses that format for boards that report an older `VER`. Any failure answers `OTA:ERR:<reason>`, and the running firmware stays. The image is the app binary (`build/p4_deck.bin`, magic `0xE9`, app-description magic `0xABCD5432`, project name `p4_deck`), not the merged flash image. Rollback is enabled: a new image that doesn't reach a working UI on first boot is abandoned at the next reset and the previous slot boots again. While an update runs the board shows a progress overlay.
 
 `VER` (PC → board) asks for the running version; the companion sends it on every connect and logs the answer.
+
+## Video stream
+
+`STREAM:1` (PC → board) starts the stream, or asks for a fresh keyframe if it's running; `STREAM:0` stops it. While it runs, the board snapshots its screen up to 10 times a second (2 during a firmware update) and sends:
+
+```
+"VID" flags(1, bit 0 = keyframe) t_ms(4) w(2) h(2) sum(4) ntouch(1) touch[ntouch] tokens…
+touch  = t_ms(4) x(2) y(2) state(1: 1 pressed, 0 released)     every touch-controller read while pressed, plus the release
+token  = u16 LE: 00nnnnnnnnnnnnnn  skip n pixels (unchanged from the previous frame)
+                 01nnnnnnnnnnnnnn  n RGB565 pixels follow
+                 10nnnnnnnnnnnnnn  one RGB565 pixel follows, repeated n times
+sum    = 32-bit sum of every pixel of the resulting frame
+```
+
+A keyframe is coded against an all-black frame. If the result doesn't add up to `sum` (a report was lost), the companion sends `STREAM:1` for a new keyframe. Before each frame the board sends the log lines written since the last one as `"LOG"` + text; it keeps the last 8 KB from boot, so the boot log arrives after a restart. A frame is skipped while the previous one is still being sent, so the rate adapts to the link.

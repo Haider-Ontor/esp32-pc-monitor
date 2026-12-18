@@ -42,6 +42,14 @@ static class Program
         menu.Items.Add("Edit launchers...", null, (_, _) => { Config.Load(); Process.Start(new ProcessStartInfo("notepad.exe", $"\"{Config.FilePath}\"")); });
         menu.Items.Add("Reload launchers", null, (_, _) => svc.ReloadConfig());
         menu.Items.Add("Save screenshots", null, (_, _) => svc.RequestScreenshots());
+        menu.Items.Add("Refresh Claude usage", null, (_, _) => ClaudeCheck.RequestNow());
+        var rec = new ToolStripMenuItem("Record video");
+        rec.Click += (_, _) =>
+        {
+            if (svc.Recording) { svc.StopRecording(); rec.Text = "Record video"; }
+            else { svc.StartRecording(); rec.Text = "Stop recording"; }
+        };
+        menu.Items.Add(rec);
         menu.Items.Add("Update firmware...", null, (_, _) =>
         {
             using var dlg = new OpenFileDialog { Title = "P4 Deck firmware (p4_deck.bin)", Filter = "Firmware (*.bin)|*.bin" };
@@ -67,6 +75,7 @@ static class Program
         svc.FirmwareStatus += msg => ui.Post(_ => tray.ShowBalloonTip(5000, "P4 Deck", msg, msg.StartsWith("Board updated") ? ToolTipIcon.Info : ToolTipIcon.Warning), null);
         Log.Write("companion started");
         svc.Start();
+        ClaudeCheck.Start();
         Application.Run();
         return 0;
     }

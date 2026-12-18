@@ -24,7 +24,7 @@
 static const char *TAG = "ble_hid";
 
 /* Buffers kept free for the stack itself (ACKs, incoming writes from the PC). */
-#define BLE_TX_RESERVE 16
+#define BLE_TX_RESERVE 28        /* of 80: leaves room for the PC's writes (firmware updates) */
 
 /* Report map (built with TinyUSB's macros in usb_descriptors.c, whose headers clash with esp_hid's). */
 static esp_hid_raw_report_map_t s_maps[1];

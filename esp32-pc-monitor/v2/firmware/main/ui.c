@@ -11,6 +11,7 @@
 #include "link.h"
 #include "usb_hci.h"
 #include "ble_hid.h"
+#include "stream.h"
 #include "ui.h"
 
 #define C_BG      0x0B0F14
@@ -613,7 +614,7 @@ static void build_claude(lv_obj_t *tab)
     s_ca_upd = label(sp, &lv_font_montserrat_16, C_TEXT, "--");
     lv_obj_align(s_ca_upd, LV_ALIGN_TOP_LEFT, 0, 28);
     lv_obj_t *n = label(sp, &lv_font_montserrat_14, C_DIM,
-                        "Same numbers as /usage.\nReported by Claude Code after\neach reply; no login needed.");
+                        "Same numbers as /usage.\nChecked through Claude Code\nevery few minutes; no login.");
     lv_obj_align(n, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 }
 
@@ -925,5 +926,6 @@ void ui_init(void)
     lv_obj_align(n, LV_ALIGN_CENTER, 0, 70);
 
     lv_timer_create(refresh, 250, NULL);
+    stream_init();
     refresh(NULL);
 }

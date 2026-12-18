@@ -11,6 +11,12 @@ v2 replaces v1's Python agent with a native USB device plus a small Windows comp
 | ![AUDIO page](docs/img/audio.png) | ![CLAUDE page](docs/img/claude.png) |
 | **AUDIO:** master volume, output device, per-app volume mixer | **CLAUDE:** 5-hour session and weekly plan limits |
 
+### Video
+
+[![20-second demo: touch, USB and Bluetooth, wired and wireless firmware updates, with live logs](docs/video/poster.png)](docs/video/p4deck-demo.mp4)
+
+**[▶ Watch the 20-second demo](docs/video/p4deck-demo.mp4)** (1280×720, the board's screen at its native 800×480). It was recorded from the board itself: the board streams its own screen, touch input and log over its USB / Bluetooth link (tray menu → **Record video**), and [tools/make_video.py](tools/make_video.py) lays it out with the companion's log. Chapters: live dashboard and touch over Bluetooth, plugging in USB-C, a wired firmware update, then a wireless one. Long parts are sped up, as labelled.
+
 These images are the board's own frame buffer, captured over Bluetooth (tray menu → **Save screenshots**), so they match the screen pixel for pixel.
 
 ---
@@ -53,7 +59,7 @@ The companion adds the telemetry, Claude limits, absolute volume, mixer, output 
 
 ### Claude limits, without a login
 
-The installer registers P4 Deck as Claude Code's **status line** command. After each reply, Claude Code passes it the plan's rate limits, which P4 Deck saves for the board. P4 Deck never reads or stores a Claude login or token, and makes no requests to Anthropic. A status line you already had keeps working: P4 Deck passes the same input on to it. The numbers update while you use Claude Code **in a terminal** (`claude`, including IDE terminals) and stay valid until their reset time. Claude Code sessions inside the Claude desktop app don't run a status line, so they don't update the page.
+The companion keeps the CLAUDE page current by asking the official **Claude Code CLI**, which reports the plan's 5-hour and weekly use with every reply. It runs `claude` headless with a one-word prompt on Haiku and every extension switched off (about 900 tokens a check), within 5 minutes of any Claude Code activity and every 30 minutes otherwise. Your usage from the Claude desktop app and claude.ai counts too. Claude Code signs in by itself as always; P4 Deck never reads or stores a login or token. Claude Code's status line (registered at install) also reports after every terminal reply. Needs the CLI: `winget install Anthropic.ClaudeCode`, then run `claude` once to sign in.
 
 ---
 

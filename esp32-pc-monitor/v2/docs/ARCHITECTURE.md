@@ -25,6 +25,7 @@ app_main
 |------|----------------|
 | `main/main.c` | Start-up: NVS, link, USB, Bluetooth, display; marks the firmware good once the UI runs |
 | `main/usb_hci.c` | PHY init, TinyUSB callbacks, frame reassembly per link, TX queue and link choice |
+| `main/stream.c` | Video stream: screen snapshots coded as changes, touch samples, the log ring buffer |
 | `main/ble_hid.c` | Bluetooth: HID-over-GATT device, advertising, bonding, flow-controlled sends |
 | `main/tusb/usb_descriptors.c` | Device, configuration (FS + HS), HID report and string descriptors |
 | `main/link.c` | cJSON parsing, binary icon messages, firmware update, shared model under a mutex |

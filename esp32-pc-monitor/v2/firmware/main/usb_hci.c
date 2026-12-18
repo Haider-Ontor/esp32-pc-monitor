@@ -60,6 +60,7 @@ void hci_rx_frame(int link, const uint8_t *buf, size_t size)
     if (!(hdr & FRAME_MORE)) {
         if (!r->overflow && r->len) {
             r->buf[r->len] = 0;
+            if (s_active != link) ESP_LOGI(TAG, "companion now talking over %s", link == HCI_LINK_BLE ? "Bluetooth" : "USB");
             s_active = link;
             link_on_message(r->buf, r->len);
         }
