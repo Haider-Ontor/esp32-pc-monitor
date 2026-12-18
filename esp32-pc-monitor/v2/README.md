@@ -15,7 +15,9 @@ v2 replaces v1's Python agent with a native USB device plus a small Windows comp
 
 [![P4 Deck promo video, playing](docs/video/p4deck-promo.webp)](docs/video/p4deck-promo.mp4)
 
-The loop above plays by itself; **[▶ open the MP4](docs/video/p4deck-promo.mp4)** for the full-quality video (36 s, 1920×1080). Everything on the board's screen is real: it was recorded from the board itself at its native 800×480 (tray → **Record video** streams the screen and touches over the USB / Bluetooth link), shown 1:1, and [tools/promo.py](tools/promo.py) builds the story around it from [tools/promo.json](tools/promo.json). The white rings are real touches. The wireless update is sped up 30×, as labelled.
+The loop above plays by itself, without sound; **press play below to watch it with sound** (36 s, 1920×1080, also [as a file](docs/video/p4deck-promo.mp4)). Everything on the board's screen is real: it was recorded from the board itself at its native 800×480 (tray → **Record video** streams the screen and touches over the USB / Bluetooth link), shown 1:1, and [tools/promo.py](tools/promo.py) builds the story around it from [tools/promo.json](tools/promo.json), with a soundtrack synthesised by [tools/promo_audio.py](tools/promo_audio.py) (the ticks fall on the real touches). The white rings are real touches. The wireless update is sped up 30×, as labelled.
+
+https://github.com/user-attachments/assets/c85d0f9d-0dcb-4f02-8997-be76b18c1a47
 
 These images are the board's own frame buffer, captured over Bluetooth (tray menu → **Save screenshots**), so they match the screen pixel for pixel.
 
