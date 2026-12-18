@@ -23,7 +23,7 @@ sealed class DeckService
 
     public void Start()
     {
-        var t = new Thread(Worker) { IsBackground = true, Name = "deck" };
+        var t = _worker = new Thread(Worker) { IsBackground = true, Name = "deck" };
         t.SetApartmentState(ApartmentState.MTA);
         t.Start();
         DeviceList.Local.Changed += (_, _) => _cmds.Add("#rescan");
@@ -316,10 +316,74 @@ sealed class DeckService
     HidDevice? Find() =>
         Candidates().FirstOrDefault(d => !IsBle(d) || DateTime.UtcNow >= _bleRetryAfter);
 
+    DateTime _audioArrived;
+    Thread? _worker;
+    List<CoreAudio.Device> _audioShown = new();   // the output list as the board has it
+
+    // Taps that only act on the PC and send nothing back: output device, volume, mixer. They
+    // have their own queue and also run between the chunks of an update, so a slow Bluetooth
+    // send never holds them up. Worker thread only.
+    readonly System.Collections.Concurrent.ConcurrentQueue<string> _quick = new();
+    static bool IsQuick(string c) => c.StartsWith("AUDIO:") || c.StartsWith("SETVOL:") || c.StartsWith("MIXVOL:") || c.StartsWith("MIXMUTE:");
+
+    void RunQuick()
+    {
+        var batch = new List<string>();
+        while (_quick.TryDequeue(out var c)) batch.Add(c);
+        for (int k = 0; k < batch.Count; k++)
+        {
+            var c = batch[k];
+            // Slider drags arrive as a stream of steps: if a newer step for the same slider is
+            // already waiting, skip this one.
+            string key = c.StartsWith("MIXVOL:") ? c[..(c.LastIndexOf(':') + 1)] : c.StartsWith("SETVOL:") ? "SETVOL:" : "";
+            if (key != "" && batch.Skip(k + 1).Any(x => x.StartsWith(key))) continue;
+            try { HandleQuick(c); } catch (Exception e) { Log.Write($"cmd {c}: {e.Message}"); }
+        }
+    }
+
+    void HandleQuick(string cmd)
+    {
+        if (cmd.StartsWith("MIXVOL:"))
+        {
+            var p = cmd[7..].Split(':');
+            if (p.Length == 2 && uint.TryParse(p[0], out uint pid) && int.TryParse(p[1], out int mv)) Mixer.SetVolume(pid, mv);
+        }
+        else if (cmd.StartsWith("MIXMUTE:") && uint.TryParse(cmd[8..], out uint mpid)) Mixer.ToggleMute(mpid);
+        else if (cmd.StartsWith("SETVOL:") && int.TryParse(cmd[7..], out int v)) CoreAudio.SetVolume(v);
+        else if (cmd.StartsWith("AUDIO:") && int.TryParse(cmd[6..], out int i))
+        {
+            // The index is into the list the board was last sent: use that list, not a fresh one.
+            var list = _audioShown;
+            if (i >= 0 && i < list.Count)
+            {
+                var waited = DateTime.UtcNow - _audioArrived;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                CoreAudio.SetDefault(list[i].Id);
+                Log.Write($"output -> {list[i].Name} (started {waited.TotalMilliseconds:0} ms after the tap arrived, took {sw.ElapsedMilliseconds} ms)");
+            }
+        }
+    }
+
     void Worker()
     {
         Sensors? sensors = null;
         try { sensors = new Sensors(); } catch (Exception e) { Log.Write($"sensors: {e.Message}"); }
+
+        // Reading the sensors takes about a second: do it on its own thread so the worker is
+        // always free for taps, and send the latest reading.
+        Dictionary<string, object?>? latestSensors = null;
+        if (sensors != null)
+            new Thread(() =>
+            {
+                while (!_cts.IsCancellationRequested)
+                {
+                    var t0 = DateTime.UtcNow;
+                    try { Volatile.Write(ref latestSensors, sensors.Read()); }
+                    catch (Exception e) { Log.Write($"sensors: {e.Message}"); Thread.Sleep(5000); }
+                    var rest = TimeSpan.FromSeconds(1) - (DateTime.UtcNow - t0);
+                    if (rest > TimeSpan.Zero) Thread.Sleep(rest);
+                }
+            }) { IsBackground = true, Name = "deck-sensors" }.Start();
 
         var launchers = Config.Load();
         var claude = new ClaudeUsage();
@@ -351,14 +415,19 @@ sealed class DeckService
                 }
             }
 
+            // Commands from the board come first. Take them even when the update is overdue: over a
+            // busy Bluetooth link an update can take longer than its 1 s period, and waiting for
+            // spare time then left taps queued for half a minute.
             var wait = next - DateTime.UtcNow;
-            if (wait > TimeSpan.Zero && _cmds.TryTake(out var cmd, wait))
+            if (_cmds.TryTake(out var cmd, wait > TimeSpan.Zero ? wait : TimeSpan.Zero))
             {
+                if (cmd == "#quick") { RunQuick(); continue; }
                 try { Handle(cmd, ref launchers, audio, ref sendFull); }
                 catch (Exception e) { Log.Write($"cmd {cmd}: {e.Message}"); }
                 continue;
             }
             next = DateTime.UtcNow.AddSeconds(1);
+            var tickStart = DateTime.UtcNow;
             if (_stream == null) continue;
             if (_otaBusy == 1) continue;                  // the update owns the link
             var pref = LinkPref();
@@ -370,7 +439,8 @@ sealed class DeckService
 
             try
             {
-                var msg = sensors?.Read() ?? new Dictionary<string, object?>();
+                var msg = Volatile.Read(ref latestSensors) is { } snap
+                    ? new Dictionary<string, object?>(snap) : new Dictionary<string, object?>();
                 msg["ok"] = true;
                 var vol = CoreAudio.GetVolume();
                 msg["vol"] = new Dictionary<string, object?> { ["p"] = vol?.level, ["m"] = vol?.muted };
@@ -379,6 +449,7 @@ sealed class DeckService
                 msg["dat"] = now.ToString("ddd dd MMM").ToUpperInvariant();
 
                 msg["mix"] = Mixer.Apps().Select(a => new object[] { a.Pid, a.Name, a.Volume, a.Muted }).ToArray();
+                RunQuick();
                 claude.Tick();
                 if (claude.Latest != null) msg["cl"] = claude.Latest;
 
@@ -387,6 +458,7 @@ sealed class DeckService
                 if (sendFull || sig != audioSig)
                 {
                     msg["aud"] = new Dictionary<string, object?> { ["c"] = cur, ["l"] = audio.Select(a => a.Name).ToArray() };
+                    _audioShown = audio;
                     audioSig = sig;
                 }
                 bool icons = sendFull;
@@ -394,8 +466,13 @@ sealed class DeckService
                     msg["btn"] = launchers.Take(8).Select(l => new[] { l.Id, l.Label }).ToArray();
                 sendFull = false;
 
-                Send(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(msg)));
+                var body = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(msg));
+                var sendStart = DateTime.UtcNow;
+                Send(body);
                 if (icons) SendIcons(launchers);
+                var took = DateTime.UtcNow - tickStart;
+                if (took > TimeSpan.FromSeconds(2))
+                    Log.Write($"update took {took.TotalSeconds:0.0} s over {Link} (gathering {(sendStart - tickStart).TotalSeconds:0.0} s, sending {body.Length} bytes {(DateTime.UtcNow - sendStart).TotalSeconds:0.0} s)");
             }
             catch (Exception e)
             {
@@ -418,40 +495,7 @@ sealed class DeckService
         if (cmd == "#streamoff") { Send(Encoding.ASCII.GetBytes("STREAM:0")); return; }
         if (cmd.StartsWith("VER:")) { Log.Write($"board firmware {cmd[4..]} ({Link})"); BoardVersion = cmd[4..]; return; }
         if (cmd == "#reload") { launchers = Config.Load(); Config.ForgetApps(); sendFull = true; return; }
-        if (cmd.StartsWith("MIXVOL:"))
-        {
-            var p = cmd[7..].Split(':');
-            if (p.Length == 2 && uint.TryParse(p[0], out uint pid) && int.TryParse(p[1], out int mv))
-            {
-                while (_cmds.TryTake(out var next))      // newest step for the same app wins
-                {
-                    var q = next.StartsWith("MIXVOL:") ? next[7..].Split(':') : null;
-                    if (q?.Length == 2 && q[0] == p[0] && int.TryParse(q[1], out int nv)) mv = nv;
-                    else { _cmds.Add(next); break; }
-                }
-                Mixer.SetVolume(pid, mv);
-            }
-            return;
-        }
-        if (cmd.StartsWith("MIXMUTE:") && uint.TryParse(cmd[8..], out uint mpid)) { Mixer.ToggleMute(mpid); return; }
         if (cmd == "HELLO") { sendFull = true; return; }
-        if (cmd.StartsWith("SETVOL:") && int.TryParse(cmd[7..], out int v))
-        {
-            // Slider drags arrive as a stream of steps; if we fell behind, jump to the newest.
-            while (_cmds.TryTake(out var next))
-            {
-                if (next.StartsWith("SETVOL:") && int.TryParse(next[7..], out int nv)) v = nv;
-                else { _cmds.Add(next); break; }
-            }
-            CoreAudio.SetVolume(v);
-            return;
-        }
-        if (cmd.StartsWith("AUDIO:") && int.TryParse(cmd[6..], out int i))
-        {
-            var list = CoreAudio.Outputs(out _);
-            if (i >= 0 && i < list.Count) { CoreAudio.SetDefault(list[i].Id); Log.Write($"output -> {list[i].Name}"); }
-            return;
-        }
         if (cmd.StartsWith("ACTION:"))
         {
             var id = cmd[7..].Trim();
@@ -495,7 +539,12 @@ sealed class DeckService
                     }
                     var text = Encoding.UTF8.GetString(b).Trim();
                     if (text.StartsWith("OTA:")) _ota.Add(text);
-                    else if (text.Length > 0) _cmds.Add(text);
+                    else if (text.Length > 0)
+                    {
+                        if (text.StartsWith("AUDIO:")) _audioArrived = DateTime.UtcNow;
+                        if (IsQuick(text)) { _quick.Enqueue(text); _cmds.Add("#quick"); }
+                        else _cmds.Add(text);
+                    }
                 }
             }
         }
@@ -538,6 +587,7 @@ sealed class DeckService
                 Array.Copy(data, off, frame, 2, n);
                 s.Write(frame);
                 off += n;
+                if (!_quick.IsEmpty && Thread.CurrentThread == _worker) RunQuick();   // audio APIs stay on the worker
             } while (off < data.Length);
         }
     }

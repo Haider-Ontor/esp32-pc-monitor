@@ -370,11 +370,27 @@ static void on_vol(lv_event_t *e)
     if (lv_event_get_code(e) == LV_EVENT_RELEASED || now - last > 80000) { send_vol(v); last = now; }
 }
 
+static lv_obj_t *s_aud_btn[DECK_MAX_AUDIO];
+static char s_aud_shown[DECK_MAX_AUDIO][48];
+static int s_aud_shown_n = -1;
+
+/* Mark one device as the output, on the buttons that are already there. */
+static void mark_audio(int cur)
+{
+    for (int i = 0; i < s_aud_shown_n; i++) {
+        lv_obj_set_style_bg_color(s_aud_btn[i], lv_color_hex(i == cur ? C_SEL : C_EDGE), 0);
+        lv_label_set_text_fmt(lv_obj_get_child(s_aud_btn[i], 0), "%s  %s",
+                              i == cur ? LV_SYMBOL_OK : LV_SYMBOL_AUDIO, s_aud_shown[i]);
+    }
+}
+
 static void on_audio(lv_event_t *e)
 {
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
     char b[24];
-    snprintf(b, sizeof b, "AUDIO:%d", (int)(intptr_t)lv_event_get_user_data(e));
+    snprintf(b, sizeof b, "AUDIO:%d", i);
     hci_send_line(b);
+    mark_audio(i);              /* show the choice now; the PC confirms it on its next update */
 }
 
 static void on_mix(lv_event_t *e)
@@ -466,17 +482,25 @@ static void build_audio(lv_obj_t *tab)
 
 static void rebuild_audio(void)
 {
+    /* Only the selection changed: restyle in place. Deleting the buttons would drop a tap that
+     * is in progress (its button vanishes between press and release). */
+    bool same = s_aud_shown_n == s_m.aud_n;
+    for (int i = 0; same && i < s_m.aud_n; i++) same = !strcmp(s_aud_shown[i], s_m.aud[i]);
+    if (same) { mark_audio(s_m.aud_cur); return; }
+
     lv_obj_clean(s_aud_list);
+    s_aud_shown_n = s_m.aud_n;
     for (int i = 0; i < s_m.aud_n; i++) {
-        bool cur = i == s_m.aud_cur;
-        lv_obj_t *b = button(s_aud_list, 276, 52, "", &lv_font_montserrat_14, cur ? C_SEL : C_EDGE,
+        strlcpy(s_aud_shown[i], s_m.aud[i], sizeof s_aud_shown[i]);
+        lv_obj_t *b = button(s_aud_list, 276, 52, "", &lv_font_montserrat_14, C_EDGE,
                              on_audio, (void *)(intptr_t)i);
         lv_obj_t *l = lv_obj_get_child(b, 0);
         lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
         lv_obj_set_width(l, 250);
-        lv_label_set_text_fmt(l, "%s  %s", cur ? LV_SYMBOL_OK : LV_SYMBOL_AUDIO, s_m.aud[i]);
         lv_obj_align(l, LV_ALIGN_LEFT_MID, 0, 0);
+        s_aud_btn[i] = b;
     }
+    mark_audio(s_m.aud_cur);
 }
 
 static void rebuild_mixer(void)
