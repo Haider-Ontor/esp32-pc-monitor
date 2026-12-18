@@ -1,0 +1,34 @@
+{
+  "scenes": [
+    {"kind": "intro", "dur": 2.8, "title": "P4 Deck", "tagline": "Your PC, at your fingertips.", "accent": "#22d3ee"},
+
+    {"rec": "C:/ProgramData/P4Deck/recordings/20261218-012149", "from": "01:22:57.1", "to": "01:23:00.4",
+     "eyebrow": "At a glance", "headline": "Your whole PC,\nat a glance.", "sub": "CPU, GPU, memory, temperatures\nand network, live.", "accent": "#22d3ee"},
+
+    {"rec": "C:/ProgramData/P4Deck/recordings/20261218-012149", "from": "01:23:00.4", "to": "01:23:04.2",
+     "eyebrow": "Control", "headline": "Touch to\ntake control.", "sub": "Media keys, shortcuts and your apps,\none tap away.", "accent": "#a78bfa"},
+
+    {"rec": "C:/ProgramData/P4Deck/recordings/20261218-012149", "from": "01:23:04.2", "to": "01:23:09.0",
+     "eyebrow": "Sound", "headline": "Every volume,\nby hand.", "sub": "Master volume and a per-app mixer,\nin sync with Windows.", "accent": "#2dd4bf"},
+
+    {"rec": "C:/ProgramData/P4Deck/recordings/20261218-012149", "from": "01:23:25.6", "to": "01:23:29.9",
+     "eyebrow": "Sound", "headline": "Headphones on?\nIt already knows.", "sub": "Output devices show up the moment\nthey connect.", "accent": "#2dd4bf",
+     "highlight": [20, 259, 296, 311], "at": "01:23:28.0"},
+
+    {"rec": "C:/ProgramData/P4Deck/recordings/20261218-012149", "from": "01:23:56.2", "to": "01:24:01.6",
+     "eyebrow": "Claude", "headline": "Know your\nClaude limits.", "sub": "Your 5-hour session and weekly usage,\nthe same numbers as /usage.", "accent": "#e8825a",
+     "callouts": [{"ring": [143, 256, 114], "label": "Session  61%", "delay": 1.0},
+                  {"ring": [401, 256, 114], "label": "Weekly  2%", "delay": 1.0}]},
+
+    {"rec": "C:/ProgramData/P4Deck/recordings/20261218-005328", "from": "01:00:30.6", "to": "01:00:33.8", "hold": 1.3,
+     "eyebrow": "Connection", "headline": "One cable.\nOr none.", "sub": "Bluetooth when the cable's out,\nUSB-C when it's in. It switches itself.", "accent": "#4ade80",
+     "spotlight": [540, 6, 632, 38], "badges": true, "switch_at": "01:00:33.58"},
+
+    {"rec": "C:/ProgramData/P4Deck/recordings/20261218-010922", "from": "01:09:30.0", "to": "01:11:06.0", "speed": 30,
+     "eyebrow": "Updates", "headline": "Updates itself.\nWirelessly.", "sub": "New firmware over Bluetooth or USB,\nstraight from the tray.", "accent": "#60a5fa",
+     "speed_tag": "Real update over Bluetooth, 30x speed"},
+
+    {"kind": "outro", "rec": "C:/ProgramData/P4Deck/recordings/20261218-010922", "from": "01:11:18.6", "to": "01:11:22.2",
+     "title": "P4 Deck", "line2": "ESP32-P4  ·  4.3-inch touch  ·  USB-C + Bluetooth", "line3": "Open source  ·  github.com/Haider-Ontor/esp32-pc-monitor", "accent": "#22d3ee"}
+  ]
+}
