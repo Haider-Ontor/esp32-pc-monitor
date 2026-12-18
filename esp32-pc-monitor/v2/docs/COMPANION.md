@@ -22,7 +22,13 @@ Command-line equivalents:
 
 ## Tray menu
 
-The tray icon has: connection status, **Edit launchers…**, **Reload launchers**, **Save screenshots**, **Open log** and **Exit**.
+The tray icon has: connection status (with the link, USB or Bluetooth), **Edit launchers…**, **Reload launchers**, **Save screenshots**, **Update firmware…**, **Open log** and **Exit**.
+
+**Update firmware…** sends a firmware image to the board over whichever link is up. Pick `p4_deck.bin` (the app binary from the release or `firmware/build/`, not the merged flash image; the companion refuses anything else). It takes about 30 s over USB and about 65 s over Bluetooth; the board shows progress, restarts into the new firmware and reconnects. Copying the file to `C:\ProgramData\P4Deck\firmware.bin` does the same (the file is deleted afterwards).
+
+## Finding the board
+
+Over USB the companion opens the `303A:4D44` HID interface with 65-byte reports. Over Bluetooth it opens the 65-byte collection of the paired device Windows calls **P4 Deck**, raises that handle's input queue from 32 to 512 reports (Bluetooth has no flow control, and Windows drops reports when the queue is full), and checks every screenshot's size, re-requesting a damaged one. USB wins whenever both are present.
 
 **Save screenshots** has the board capture each page from its own frame buffer and writes `system.png`, `control.png`, `audio.png` and `claude.png` (800×480) to `C:\ProgramData\P4Deck\screenshots\`. Creating an empty file named `screenshots.request` in `C:\ProgramData\P4Deck\` does the same, which is handy from scripts.
 

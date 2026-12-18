@@ -15,6 +15,15 @@ The bootloader log level was raised to INFO. Keep `CONFIG_BOOTLOADER_LOG_LEVEL_W
 
 ## Flashing and boot
 
+**Update firmware… says `not an app image`**
+You picked the merged flash image. Use `p4_deck.bin`.
+
+**Update fails with `no reply (waiting for OTA:READY)`**
+The board didn't answer. Check that it shows as connected, then try again; a failed update leaves the running firmware untouched.
+
+**After an update the board shows the old version again**
+The new firmware didn't reach a working UI on its first boot, so the bootloader rolled back. Check the boot log on the UART port.
+
 **esptool: `bootloader.bin requires chip revision in range v0.1 - v1.99 (this chip is revision v3.2)`**
 The build targeted pre-v3 silicon. `sdkconfig.defaults` must have `# CONFIG_ESP32P4_SELECTS_REV_LESS_V3 is not set` and `CONFIG_ESP32P4_REV_MIN_300=y`. Delete `sdkconfig` and rebuild.
 
@@ -34,8 +43,17 @@ The display is rotated in software but touch isn't. Keep `.touch_flags = { .swap
 **Top bar shows USB ONLY**
 The board is plugged in and enumerated, but the companion isn't talking to it. Check the tray icon, or run `schtasks /Query /TN P4Deck /V /FO LIST`.
 
-**Top bar shows NO USB**
-The OTG cable isn't connected, since the UART port doesn't carry the link. Check Device Manager for **USB Composite Device** `VID_303A&PID_4D44`.
+**Top bar shows NO LINK**
+Neither link is up. For USB, the OTG cable must be connected (the UART port doesn't carry the link); check Device Manager for **USB Composite Device** `VID_303A&PID_4D44`. For Bluetooth, pair it first (Settings → Bluetooth & devices → Add device → **P4 Deck**).
+
+**Top bar shows BT ONLY**
+Windows is connected over Bluetooth but the companion isn't. It retries every 10 s; check the tray icon and the log.
+
+**P4 Deck doesn't appear in Add device, or pairing fails**
+Check the boot log for `ble_hid: advertising as "P4 Deck"`. If it's missing, look for ESP-Hosted errors. If Windows had paired it before, remove the old entry first; the board accepts re-pairing on its own.
+
+**Volume slider jumps back over Bluetooth**
+Fixed in 2.2.0 (the slider now waits for the PC to confirm). Update both the firmware and the companion.
 
 **The logon task's last result is `0x80070002` (file not found)**
 The exe was installed somewhere the Task Scheduler can't see. Current builds install to Program Files. Re-run `P4Deck.exe --install`.

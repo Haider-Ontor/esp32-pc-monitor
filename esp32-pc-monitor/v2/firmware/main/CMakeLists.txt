@@ -1,6 +1,6 @@
-idf_component_register(SRCS "main.c" "usb_hci.c" "link.c" "ui.c"
+idf_component_register(SRCS "main.c" "usb_hci.c" "ble_hid.c" "link.c" "ui.c"
                        INCLUDE_DIRS "." "tusb"
-                       REQUIRES json esp_timer usb nvs_flash)
+                       REQUIRES json esp_timer usb nvs_flash bt esp_hid app_update)
 
 # TinyUSB is configured by our own tusb_config.h and descriptors.
 idf_build_get_property(build_components BUILD_COMPONENTS)

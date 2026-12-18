@@ -6,3 +6,6 @@ dependencies:
   waveshare/esp32_p4_wifi6_touch_lcd_4_3:
     version: "==1.0.1"
   espressif/tinyusb: "*"
+  # Bluetooth through the ESP32-C6: 1.4.x matches the C6 firmware these boards ship with.
+  espressif/esp_hosted: "1.4.*"
+  espressif/esp_wifi_remote: "0.14.*"

@@ -35,6 +35,10 @@ The first build downloads the managed components (LVGL 9.5, Waveshare BSP, TinyU
 
 If you change `sdkconfig.defaults`, delete `sdkconfig` (or run `idf.py fullclean`) so the new defaults apply.
 
+### Updating without the UART cable
+
+Once a board runs 2.2.0 or later, `build/p4_deck.bin` can go over the PC link instead: tray menu → **Update firmware…**. Boards on an older version need one UART flash first, because 2.2.0 changed the partition table to two app slots.
+
 ### VS Code
 
 Install the **ESP-IDF** extension, point it at the EIM installation (`C:\Espressif\tools\eim_idf.json`), open the `firmware` folder, set the target to `esp32p4` and the port to the UART COM port, then use *Build, Flash and Monitor*.

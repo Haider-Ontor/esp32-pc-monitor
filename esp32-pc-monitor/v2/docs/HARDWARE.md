@@ -20,7 +20,11 @@
 | **USB TO UART** (Type-C) | CH343 USB-serial bridge → UART0 | Flashing, boot log, `idf.py monitor` |
 | **USB OTG** (Type-C) | ESP32-P4 USB 2.0 HS OTG PHY | The P4 Deck USB device; also powers the board |
 
-You can connect both at once, and that's the normal development setup. In daily use only OTG is needed.
+You can connect both at once, and that's the normal development setup. In daily use you need one: OTG for a USB link, or either port (or a charger) just for power when using Bluetooth.
+
+## Bluetooth
+
+The ESP32-P4 has no radio. The board's **ESP32-C6** co-processor provides Wi-Fi 6 and Bluetooth LE, wired to the P4 over SDIO (CLK 18, CMD 19, D0-D3 14-17, C6 reset on GPIO 54). Its factory firmware speaks ESP-Hosted 1.x with HCI over SDIO ("BLE only"), so the P4 runs the NimBLE host and the C6 the controller; the C6 doesn't need reflashing. ESP-Hosted 2.x components don't work with that factory firmware (RPC timeouts at start-up), so `idf_component.yml` pins `esp_hosted` 1.4.* and `esp_wifi_remote` 0.14.*, the same versions Waveshare's examples use.
 
 ## Chip revision
 

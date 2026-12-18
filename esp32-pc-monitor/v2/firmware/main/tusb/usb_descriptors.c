@@ -33,6 +33,14 @@ static uint8_t const desc_report_data[] = {
     TUD_HID_REPORT_DESC_GENERIC_INOUT(DECK_REPORT_SIZE),
 };
 
+/* The Bluetooth HID service carries all three in one map, told apart by report ID. */
+const uint8_t deck_ble_report_map[] = {
+    TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(1)),
+    TUD_HID_REPORT_DESC_CONSUMER(HID_REPORT_ID(2)),
+    TUD_HID_REPORT_DESC_GENERIC_INOUT(DECK_REPORT_SIZE, HID_REPORT_ID(3)),
+};
+const size_t deck_ble_report_map_len = sizeof(deck_ble_report_map);
+
 uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
 {
     return instance == HID_INST_KEYS ? desc_report_keys : desc_report_data;

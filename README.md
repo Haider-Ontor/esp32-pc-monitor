@@ -4,7 +4,7 @@ A touch-screen control deck for your Windows PC, built on Espressif ESP32 boards
 
 ## v2 · P4 Deck (current)
 
-Waveshare **ESP32-P4-WIFI6-Touch-LCD-4.3**, 800×480, one USB-C cable, plug and play.
+Waveshare **ESP32-P4-WIFI6-Touch-LCD-4.3**, 800×480. Connects over **one USB-C cable or Bluetooth**, plug and play.
 
 <table>
 <tr>
@@ -25,10 +25,12 @@ Waveshare **ESP32-P4-WIFI6-Touch-LCD-4.3**, 800×480, one USB-C cable, plug and 
 </tr>
 </table>
 
-<sub>The screenshots are captured by the board itself over USB, so they match the screen pixel for pixel.</sub>
+<sub>The screenshots are captured by the board itself, here over Bluetooth, so they match the screen pixel for pixel.</sub>
 
 **Highlights**
-- **No script to run.** The board is a native USB HID device. Keys and media controls work on any PC with nothing installed.
+- **No script to run.** The board is a native HID device over USB or Bluetooth. Keys and media controls work on any PC with nothing installed.
+- **USB or Bluetooth, one port.** Pair it once and it works wirelessly; plug in USB-C and the companion switches to it within seconds.
+- **Firmware updates from the tray**, over the same link (USB or Bluetooth), with automatic rollback if an update doesn't start. The UART port is needed only for the very first flash.
 - **One-time install** of a small tray companion (`P4Deck.exe`) adds telemetry, volume, mixer, output switching, launchers and the Claude page. It starts by itself at every login.
 - **Real app icons**, rendered on the PC and sent to the board, so adding an app needs no firmware change.
 - **Claude limits without a login.** Claude Code reports them to P4 Deck through its status line. No token is read or stored.
@@ -45,9 +47,9 @@ Waveshare ESP32-S3-Touch-LCD-4B, with a Python agent and LibreHardwareMonitor ov
 |---|---|---|
 | Board | ESP32-S3-Touch-LCD-4B, 480×480 | ESP32-P4-WIFI6-Touch-LCD-4.3, 800×480 |
 | PC side | Python agent + LibreHardwareMonitor running | One-time install, starts at login |
-| Link | USB serial (COM port) or Wi-Fi | Native USB HID, no driver, no COM port |
+| Link | USB serial (COM port) or Wi-Fi | Native USB HID or Bluetooth LE HID, no driver, no COM port |
 | Audio | Volume | Volume, output switching, per-app mixer |
-| Extras | Macro pad | Real app icons, Claude plan limits, on-device screenshots |
+| Extras | Macro pad | Real app icons, Claude plan limits, on-device screenshots, updates over the link |
 
 ## Licence
 

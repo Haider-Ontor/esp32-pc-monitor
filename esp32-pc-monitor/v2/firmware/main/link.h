@@ -59,3 +59,5 @@ void link_snapshot(deck_model_t *out);
 bool link_companion_alive(void);
 /* Screenshot request from the companion: page index, or -1 when none pending. */
 int link_take_shot_request(void);
+/* Firmware update progress 0-100, or -1 when no update is running. */
+int link_ota_progress(void);

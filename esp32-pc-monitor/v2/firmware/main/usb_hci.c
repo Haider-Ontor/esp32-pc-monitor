@@ -9,6 +9,7 @@
 #include "tusb.h"
 #include "usb_descriptors.h"
 #include "usb_hci.h"
+#include "ble_hid.h"
 
 static const char *TAG = "usb_hci";
 
@@ -35,33 +36,43 @@ static SemaphoreHandle_t s_blob_done;
 static QueueHandle_t s_txq;
 static usb_phy_handle_t s_phy;
 
-/* ---------- receive ---------- */
-static char s_rx[8192];   /* largest message: one 48x48 RGB565A8 icon (6918 B) */
-static size_t s_rx_len;
-static bool s_rx_overflow;
+/* ---------- receive (USB and Bluetooth frames use the same reassembly) ---------- */
+static struct {
+    char buf[8192];     /* largest message: one icon (6918 B) or a firmware chunk (4099 B) */
+    size_t len;
+    bool overflow;
+} s_rx[2];
+static volatile int s_active = HCI_LINK_USB;   /* link the companion last spoke on */
+
+void hci_rx_frame(int link, const uint8_t *buf, size_t size)
+{
+    if (size == 0 || link < 0 || link > 1) return;
+    typeof(s_rx[0]) *r = &s_rx[link];
+    uint8_t hdr = buf[0];
+    size_t n = hdr & FRAME_LEN_MASK;
+    if (n > size - 1) n = size - 1;
+    if (r->len + n < sizeof(r->buf) - 1) {
+        memcpy(r->buf + r->len, buf + 1, n);
+        r->len += n;
+    } else {
+        r->overflow = true;
+    }
+    if (!(hdr & FRAME_MORE)) {
+        if (!r->overflow && r->len) {
+            r->buf[r->len] = 0;
+            s_active = link;
+            link_on_message(r->buf, r->len);
+        }
+        r->len = 0;
+        r->overflow = false;
+    }
+}
 
 void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t type,
                            uint8_t const *buf, uint16_t size)
 {
     (void)report_id; (void)type;
-    if (instance != HID_INST_DATA || size == 0) return;
-    uint8_t hdr = buf[0];
-    size_t n = hdr & FRAME_LEN_MASK;
-    if (n > size - 1) n = size - 1;
-    if (s_rx_len + n < sizeof(s_rx) - 1) {
-        memcpy(s_rx + s_rx_len, buf + 1, n);
-        s_rx_len += n;
-    } else {
-        s_rx_overflow = true;
-    }
-    if (!(hdr & FRAME_MORE)) {
-        if (!s_rx_overflow && s_rx_len) {
-            s_rx[s_rx_len] = 0;
-            link_on_message(s_rx, s_rx_len);
-        }
-        s_rx_len = 0;
-        s_rx_overflow = false;
-    }
+    if (instance == HID_INST_DATA) hci_rx_frame(HCI_LINK_USB, buf, size);
 }
 
 uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t type,
@@ -91,17 +102,59 @@ static void send_report(uint8_t inst, uint8_t id, const void *data, uint16_t len
     if (wait_ready(inst)) tud_hid_n_report(inst, id, data, len);
 }
 
+/* Data goes back on the link the companion is using; keys go over USB when plugged in. */
+static int data_link(void)
+{
+    if (s_active == HCI_LINK_BLE && ble_hid_connected()) return HCI_LINK_BLE;
+    if (tud_mounted()) return HCI_LINK_USB;
+    if (ble_hid_connected()) return HCI_LINK_BLE;
+    return -1;
+}
+
+static int key_link(void)
+{
+    if (usb_hci_mounted()) return HCI_LINK_USB;
+    if (ble_hid_connected()) return HCI_LINK_BLE;
+    return -1;
+}
+
+int hci_data_link(void) { return data_link(); }
+
 static void send_frames(const uint8_t *d, size_t len)
 {
+    int link = data_link();
+    if (link < 0) return;
     size_t off = 0;
     do {
         uint8_t frame[DECK_REPORT_SIZE] = { 0 };
         size_t n = len - off > FRAME_PAYLOAD ? FRAME_PAYLOAD : len - off;
         frame[0] = (uint8_t)n | (off + n < len ? FRAME_MORE : 0);
         memcpy(frame + 1, d + off, n);
-        send_report(HID_INST_DATA, 0, frame, sizeof(frame));
+        if (link == HCI_LINK_USB) {
+            if (!tud_mounted()) return;
+            send_report(HID_INST_DATA, 0, frame, sizeof(frame));
+        } else if (!ble_hid_send(BLE_RID_DATA, frame, sizeof(frame))) {
+            return;
+        }
         off += n;
-    } while (off < len && tud_mounted());
+    } while (off < len);
+}
+
+static void key_report(int link, uint8_t mods, uint8_t key)
+{
+    if (link == HCI_LINK_USB) {
+        uint8_t keys[6] = { key };
+        if (wait_ready(HID_INST_KEYS)) tud_hid_n_keyboard_report(HID_INST_KEYS, REPORT_ID_KEYBOARD, mods, keys);
+    } else {
+        uint8_t r[8] = { mods, 0, key };
+        ble_hid_send(BLE_RID_KEYBOARD, r, sizeof r);
+    }
+}
+
+static void consumer_report(int link, uint16_t usage)
+{
+    if (link == HCI_LINK_USB) send_report(HID_INST_KEYS, REPORT_ID_CONSUMER, &usage, 2);
+    else ble_hid_send(BLE_RID_CONSUMER, (const uint8_t *)&usage, 2);
 }
 
 static void tx_task(void *arg)
@@ -109,39 +162,30 @@ static void tx_task(void *arg)
     tx_item_t it;
     for (;;) {
         if (!xQueueReceive(s_txq, &it, portMAX_DELAY)) continue;
-        if (!tud_mounted()) { if (it.kind == TX_BLOB) xSemaphoreGive(s_blob_done); continue; }
         switch (it.kind) {
         case TX_KEY: {
-            uint8_t keys[6] = { it.key };
-            uint8_t none[6] = { 0 };
-            if (wait_ready(HID_INST_KEYS)) tud_hid_n_keyboard_report(HID_INST_KEYS, REPORT_ID_KEYBOARD, it.mods, keys);
+            int link = key_link();
+            if (link < 0) break;
+            key_report(link, it.mods, it.key);
             vTaskDelay(pdMS_TO_TICKS(20));
-            if (wait_ready(HID_INST_KEYS)) tud_hid_n_keyboard_report(HID_INST_KEYS, REPORT_ID_KEYBOARD, 0, none);
+            key_report(link, 0, 0);
             break;
         }
         case TX_CONSUMER: {
-            uint16_t zero = 0;
-            send_report(HID_INST_KEYS, REPORT_ID_CONSUMER, &it.usage, 2);
+            int link = key_link();
+            if (link < 0) break;
+            consumer_report(link, it.usage);
             vTaskDelay(pdMS_TO_TICKS(20));
-            send_report(HID_INST_KEYS, REPORT_ID_CONSUMER, &zero, 2);
+            consumer_report(link, 0);
             break;
         }
         case TX_BLOB:
             send_frames(it.blob, it.blob_len);
             xSemaphoreGive(s_blob_done);
             break;
-        case TX_LINE: {
-            size_t len = strlen(it.text), off = 0;
-            do {
-                uint8_t frame[DECK_REPORT_SIZE] = { 0 };
-                size_t n = len - off > FRAME_PAYLOAD ? FRAME_PAYLOAD : len - off;
-                frame[0] = (uint8_t)n | (off + n < len ? FRAME_MORE : 0);
-                memcpy(frame + 1, it.text + off, n);
-                send_report(HID_INST_DATA, 0, frame, sizeof(frame));
-                off += n;
-            } while (off < len);
+        case TX_LINE:
+            send_frames((const uint8_t *)it.text, strlen(it.text));
             break;
-        }
         }
     }
 }
