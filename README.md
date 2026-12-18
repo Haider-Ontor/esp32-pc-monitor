@@ -6,6 +6,12 @@ A touch-screen control deck for your Windows PC, built on Espressif ESP32 boards
 
 Waveshare **ESP32-P4-WIFI6-Touch-LCD-4.3**, 800×480. Connects over **one USB-C cable or Bluetooth**, plug and play.
 
+[![P4 Deck promo video, playing](esp32-pc-monitor/v2/docs/video/p4deck-promo.webp)](esp32-pc-monitor/v2/docs/video/p4deck-promo.mp4)
+
+<sub>The loop above plays by itself, without sound. **Press play below to watch it with sound** (36 s, 1920×1080). Everything on the screen is recorded from the board itself; the white rings are real touches.</sub>
+
+https://github.com/user-attachments/assets/c85d0f9d-0dcb-4f02-8997-be76b18c1a47
+
 <table>
 <tr>
 <td><img src="esp32-pc-monitor/v2/docs/img/system.png" alt="SYSTEM page"></td>
@@ -33,7 +39,7 @@ Waveshare **ESP32-P4-WIFI6-Touch-LCD-4.3**, 800×480. Connects over **one USB-C 
 - **Firmware updates from the tray**, over the same link (USB or Bluetooth), with automatic rollback if an update doesn't start. The UART port is needed only for the very first flash.
 - **One-time install** of a small tray companion (`P4Deck.exe`) adds telemetry, volume, mixer, output switching, launchers and the Claude page. It starts by itself at every login.
 - **Real app icons**, rendered on the PC and sent to the board, so adding an app needs no firmware change.
-- **Claude limits without a login.** Claude Code reports them to P4 Deck through its status line. No token is read or stored.
+- **Claude limits without a login.** The companion asks the official Claude Code CLI, which reports the 5-hour and weekly limits with every reply. No token is read or stored.
 
 **Get started:** [v2 README](esp32-pc-monitor/v2/README.md) · [Download the latest release](https://github.com/Haider-Ontor/esp32-pc-monitor/releases/latest) · [Build & flash](esp32-pc-monitor/v2/docs/BUILD.md) · [Companion & config](esp32-pc-monitor/v2/docs/COMPANION.md)
 

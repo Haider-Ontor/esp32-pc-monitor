@@ -3,7 +3,8 @@
     python promo.py promo.json out.mp4
 
 promo.json is the storyboard: an intro card, scenes (a time range of a recording, played at a
-speed, with a headline and optional callouts) and an end card. The board's screen is always shown
+speed, with a headline and optional callouts) and an end card. The soundtrack comes from
+promo_audio.py and is muxed in as AAC. The board's screen is always shown
 1:1 (800x480, never scaled); the device body, text and highlights are drawn around it.
 """
 import datetime as dt
@@ -208,9 +209,14 @@ def render(story, out):
     first_scene = next(c for c in scenes if "rec" in c)
     print(f"total {total:.2f} s", flush=True)
 
+    from promo_audio import make_audio
+    wav = Path(out).with_suffix(".wav")
+    make_audio(scenes, total, wav)
     ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
-                           "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", "14",
-                           "-pix_fmt", "yuv420p", "-movflags", "+faststart", out], stdin=subprocess.PIPE)
+                           "-r", str(FPS), "-i", "-", "-i", str(wav), "-map", "0:v", "-map", "1:a",
+                           "-c:v", "libx264", "-preset", "slow", "-crf", "14", "-pix_fmt", "yuv420p",
+                           "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", out],
+                          stdin=subprocess.PIPE)
     n = int(round(total * FPS))
     prev_accent = hexrgb(scenes[0].get("accent", "#22d3ee"))
     for fi in range(n):
@@ -373,6 +379,7 @@ def render(story, out):
             print(f"{fi}/{n}", flush=True)
     ff.stdin.close()
     ff.wait()
+    wav.unlink(missing_ok=True)
     print(f"wrote {out} ({n} frames, {total:.1f} s)")
 
 
