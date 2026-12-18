@@ -13,9 +13,9 @@ v2 replaces v1's Python agent with a native USB device plus a small Windows comp
 
 ### Video
 
-[![20-second demo: touch, USB and Bluetooth, wired and wireless firmware updates, with live logs](docs/video/poster.png)](docs/video/p4deck-demo.mp4)
+[![P4 Deck promo video](docs/video/promo-poster.png)](docs/video/p4deck-promo.mp4)
 
-**[▶ Watch the 20-second demo](docs/video/p4deck-demo.mp4)** (1280×720, the board's screen at its native 800×480). It was recorded from the board itself: the board streams its own screen, touch input and log over its USB / Bluetooth link (tray menu → **Record video**), and [tools/make_video.py](tools/make_video.py) lays it out with the companion's log. Chapters: live dashboard and touch over Bluetooth, plugging in USB-C, a wired firmware update, then a wireless one. Long parts are sped up, as labelled.
+**[▶ Watch the video](docs/video/p4deck-promo.mp4)** (36 s, 1920×1080). Everything on the board's screen is real: it was recorded from the board itself at its native 800×480 (tray → **Record video** streams the screen and touches over the USB / Bluetooth link), shown 1:1, and [tools/promo.py](tools/promo.py) builds the story around it from [tools/promo.json](tools/promo.json). The white rings are real touches. The wireless update is sped up 30×, as labelled.
 
 These images are the board's own frame buffer, captured over Bluetooth (tray menu → **Save screenshots**), so they match the screen pixel for pixel.
 
