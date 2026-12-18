@@ -1,6 +1,6 @@
 # P4 Deck: ESP32 PC Monitor v2
 
-A desk control surface on the Waveshare **ESP32-P4-WIFI6-Touch-LCD-4.3**. It shows live PC telemetry, a master volume control, a per-app volume mixer and an audio output switcher, plus media keys, app launchers with real Windows icons, and your Claude plan limits. Everything runs over one USB cable.
+A desk control surface on the Waveshare **ESP32-P4-WIFI6-Touch-LCD-4.3**. It shows live PC telemetry, a master volume control, a per-app volume mixer and an audio output switcher, plus media keys, app launchers with real Windows icons, and your Claude plan limits. It connects over **one USB-C cable or Bluetooth**, and firmware updates go through the same link, so no second cable or flashing tool is needed after the first install.
 
 v2 replaces v1's Python agent with a native USB device plus a small Windows companion you install once. There is no script to start, no COM port to pick and no LibreHardwareMonitor window. Plug it in and it works.
 
@@ -11,7 +11,7 @@ v2 replaces v1's Python agent with a native USB device plus a small Windows comp
 | ![AUDIO page](docs/img/audio.png) | ![CLAUDE page](docs/img/claude.png) |
 | **AUDIO:** master volume, output device, per-app volume mixer | **CLAUDE:** 5-hour session and weekly plan limits |
 
-These images are the board's own frame buffer, captured over USB (tray menu → **Save screenshots**), so they match the screen pixel for pixel.
+These images are the board's own frame buffer, captured over Bluetooth (tray menu → **Save screenshots**), so they match the screen pixel for pixel.
 
 ---
 
@@ -24,11 +24,24 @@ These images are the board's own frame buffer, captured over USB (tray menu → 
 | **AUDIO** | Master volume slider, ±, and a mute button that shows the PC's real state. An output-device list (tap a device to make it the Windows default). A **volume mixer** with one slider and mute button per app playing sound. |
 | **CLAUDE** | Gauges for the 5-hour session and 7-day weekly plan limits with reset times (the numbers `/usage` shows), plus the latest Claude Code session's model and context-window use. |
 
-The top bar shows the link state (**PC LINKED**, **USB ONLY** or **NO USB**) and the PC's clock.
+The top bar shows the link (**PC · USB** or **PC · BT** when the companion is talking to it, **USB ONLY** / **BT ONLY** when only Windows is, **NO LINK** otherwise) and the PC's clock.
+
+### USB or Bluetooth
+
+| | USB-C (OTG port) | Bluetooth LE |
+|---|---|---|
+| Setup | plug in | pair once: Settings → Bluetooth & devices → Add device → **P4 Deck** (no PIN) |
+| Keys, media, shortcuts | ✔ | ✔ |
+| Telemetry, audio, mixer, Claude, launchers | ✔ | ✔ |
+| Icons, screenshots | about 1 s per page | about 20 s per page |
+| Firmware update | about 30 s | about 65 s |
+| Power | from the cable | from any USB-C port or charger |
+
+The companion uses USB whenever it is plugged in and falls back to Bluetooth when it isn't, switching within seconds either way. Over Bluetooth the board is a standard HID-over-GATT keyboard, so the keys work with no software here too.
 
 ### Works with nothing installed
 
-On its OTG port the board is a standard USB HID keyboard plus media keys, so these work on any PC with no driver or software:
+Over USB or Bluetooth the board is a standard HID keyboard plus media keys, so these work on any PC with no driver or software:
 
 - volume up and down, mute, previous, play/pause and next
 - Task Manager, Explorer, Show Desktop, Snip and Lock
@@ -47,15 +60,16 @@ The installer registers P4 Deck as Claude Code's **status line** command. After 
 ## Architecture
 
 ```
- ESP32-P4 board (USB OTG, High-Speed)                       Windows PC
- ┌───────────────────────────────────────┐                 ┌──────────────────────────────────────┐
- │ HID #0  keyboard + consumer control   │── no driver ───►│ Windows: keys, media, shortcuts      │
- │ HID #1  vendor, 64-byte in/out reports│◄─ no driver ───►│ P4Deck.exe (tray, starts at logon)   │
- │                                       │                 │  ├ LibreHardwareMonitorLib + PawnIO  │
- │ LVGL 9 UI, 800×480, GT911 touch       │                 │  ├ Core Audio: volume, mixer, output │
- │ link task ◄─ JSON + binary icons      │                 │  ├ Shell: app icons, launching       │
- └───────────────────────────────────────┘                 │  └ Claude usage (from Claude Code)   │
-                                                           └──────────────────────────────────────┘
+ ESP32-P4 board                                              Windows PC
+ ┌───────────────────────────────────────┐   USB-C (HS)    ┌──────────────────────────────────────┐
+ │ keyboard + consumer control           │── no driver ───►│ Windows: keys, media, shortcuts      │
+ │ vendor 64-byte in/out data channel    │◄─ no driver ───►│ P4Deck.exe (tray, starts at logon)   │
+ │   USB: two HID interfaces             │   or BLE HID    │  ├ LibreHardwareMonitorLib + PawnIO  │
+ │   BLE: one HID service, report IDs 1-3│   (ESP32-C6     │  ├ Core Audio: volume, mixer, output │
+ │ LVGL 9 UI, 800×480, GT911 touch       │    radio)       │  ├ Shell: app icons, launching       │
+ │ link task ◄─ JSON, icons, firmware    │                 │  ├ Claude usage (from Claude Code)   │
+ │ two app slots, rollback on bad update │                 │  └ firmware updates                  │
+ └───────────────────────────────────────┘                 └──────────────────────────────────────┘
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
@@ -67,8 +81,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
 | Item | Notes |
 |------|-------|
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 | ESP32-P4 with 32 MB PSRAM and 32 MB flash. 4.3″ 480×800 MIPI-DSI IPS panel (ST7701), run in landscape. GT911 touch. |
-| USB-C **USB OTG** port | the PC link in normal use (it also powers the board) |
-| USB-C **USB TO UART** port | flashing and logs only |
+| USB-C **USB OTG** port | the PC link over USB (it also powers the board) |
+| USB-C **USB TO UART** port | first flash and logs only; afterwards any USB-C power works here for Bluetooth use |
+| ESP32-C6 co-processor (on the board) | the Bluetooth radio, with its factory firmware; nothing to flash |
 
 > Check your chip revision. Boards with **ESP32-P4 v3.x** silicon need **ESP-IDF v5.5.7 or later**. v5.5.2's bootloader hangs on v3.2 with a watchdog reset loop and prints nothing. See [docs/HARDWARE.md](docs/HARDWARE.md).
 
@@ -84,7 +99,9 @@ idf.py set-target esp32p4
 idf.py -p COM12 build flash monitor
 ```
 
-Use the COM port of the **USB TO UART** connector. Full instructions, including VS Code, are in [docs/BUILD.md](docs/BUILD.md).
+Use the COM port of the **USB TO UART** connector. Full instructions, including VS Code, are in [docs/BUILD.md](docs/BUILD.md). The release's merged `.bin` can be flashed with esptool instead of building.
+
+This is the only time you need the UART port. Later versions install from the companion: tray menu → **Update firmware…** → pick `p4_deck.bin`, over USB or Bluetooth.
 
 ### 2. Install the companion (once)
 
@@ -92,9 +109,11 @@ Download `P4Deck.exe` from the release, or build it from [companion/](companion/
 
 It installs to `C:\Program Files\P4Deck`, registers a logon task that runs it elevated (needed for CPU temperatures) with no prompt at later logins, and starts it immediately.
 
-### 3. Plug the OTG port into the PC
+### 3. Connect it
 
-The top bar turns green (**PC LINKED**) within a second. That's it.
+**USB:** plug the OTG port into the PC. The top bar turns green (**PC · USB**) within a second.
+
+**Bluetooth:** power the board from any USB-C port or charger, then in Windows go to Settings → Bluetooth & devices → Add device → Bluetooth and pick **P4 Deck**. There's no PIN. The top bar shows **PC · BT** a few seconds later, and the pairing survives restarts and firmware updates.
 
 ---
 

@@ -17,7 +17,21 @@ Polling interval is 1 ms at both speeds (`bInterval` 1 at FS, 4 at HS).
 
 The companion finds the data interface as the `303A:4D44` HID whose max input and output report length is **65** (64 bytes plus Windows' report-ID byte).
 
-## Framing (interface 1, both directions)
+## Bluetooth LE
+
+The board advertises as **P4 Deck** (appearance: keyboard) through the ESP32-C6 co-processor and accepts "Just Works" bonding with LE Secure Connections. Bonds are kept in NVS. It exposes one HID-over-GATT service whose report map holds all three reports:
+
+| Report ID | Type | Contents |
+|-----------|------|----------|
+| 1 | input (+ LED output) | keyboard |
+| 2 | input | consumer control |
+| 3 | input + output, 64 bytes | the data channel, same framing as USB |
+
+Device Information carries PnP ID `0x02, 303A, 4D44`, but Windows doesn't pass VID/PID through to Bluetooth HID devices (they read as `0000:0000`). The companion therefore picks the 65-byte collection under the HID service UUID `{00001812-…}` whose Bluetooth device Windows lists as **P4 Deck**, and writes reports with byte 0 = `3`. The MTU is 256 and the connection interval 7.5-15 ms; throughput is about 37 KB/s board → PC and 21 KB/s PC → board.
+
+The board answers on the link the companion last spoke on. Keys go over USB when it's connected, otherwise over Bluetooth.
+
+## Framing (data channel, both directions)
 
 ```
 byte 0     bits 0-5: payload length (0..63)    bit 7: more frames follow
@@ -86,6 +100,23 @@ These keys ride inside the stats object of the same tick.
 | `MIXVOL:<pid>:<0-100>` | Set one app's volume |
 | `MIXMUTE:<pid>` | Toggle one app's mute |
 | `ACTION:<id>` | Run the launcher with this id from `config.json` |
+| `VER:<version>` | Reply to `VER`: firmware version |
+| `OTA:READY` / `OTA:ACK:<n>` / `OTA:OK` / `OTA:ERR:<reason>` | Firmware update replies (below) |
 | `IMG` page(1) w(2, LE) + pixels | Binary reply to `SHOT`: the screen as RGB565 little-endian, `w` wide; height = (length - 6) / (2·w) |
 
 Master mute and ± use HID consumer keys (interface 0), so they work without the companion.
+
+## Firmware update
+
+The board has two 8 MB app slots (`ota_0`, `ota_1`). An update writes the inactive one:
+
+| PC | Board |
+|----|-------|
+| `OTA:BEGIN:<size>` | erases what's needed in the inactive slot, then `OTA:READY` |
+| `OTD` + up to 4000 bytes of the image (binary) | writes them, then `OTA:ACK:<bytes so far>` |
+| … repeated, one chunk per ACK … | |
+| `OTA:END` | checks the image (header, checksum, SHA-256), makes it the boot slot, `OTA:OK`, restarts |
+
+Any failure answers `OTA:ERR:<reason>`, and the running firmware stays. The image is the app binary (`build/p4_deck.bin`, magic `0xE9`, app-description magic `0xABCD5432`, project name `p4_deck`), not the merged flash image. Rollback is enabled: a new image that doesn't reach a working UI on first boot is abandoned at the next reset and the previous slot boots again. While an update runs the board shows a progress overlay.
+
+`VER` (PC → board) asks for the running version; the companion sends it on every connect and logs the answer.

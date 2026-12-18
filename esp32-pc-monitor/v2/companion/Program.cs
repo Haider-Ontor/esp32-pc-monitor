@@ -42,6 +42,16 @@ static class Program
         menu.Items.Add("Edit launchers...", null, (_, _) => { Config.Load(); Process.Start(new ProcessStartInfo("notepad.exe", $"\"{Config.FilePath}\"")); });
         menu.Items.Add("Reload launchers", null, (_, _) => svc.ReloadConfig());
         menu.Items.Add("Save screenshots", null, (_, _) => svc.RequestScreenshots());
+        menu.Items.Add("Update firmware...", null, (_, _) =>
+        {
+            using var dlg = new OpenFileDialog { Title = "P4 Deck firmware (p4_deck.bin)", Filter = "Firmware (*.bin)|*.bin" };
+            if (dlg.ShowDialog() != DialogResult.OK) return;
+            var why = DeckService.CheckImage(File.ReadAllBytes(dlg.FileName));
+            if (why != null) { MessageBox.Show($"This file can't be used: {why}.", "P4 Deck"); return; }
+            if (!svc.Connected) { MessageBox.Show("Connect the board first (USB or Bluetooth).", "P4 Deck"); return; }
+            svc.UpdateFirmware(dlg.FileName);
+            tray.ShowBalloonTip(3000, "P4 Deck", "Updating the board's firmware. Keep it connected.", ToolTipIcon.Info);
+        });
         menu.Items.Add("Open log", null, (_, _) => Process.Start(new ProcessStartInfo("notepad.exe", $"\"{Path.Combine(Config.Dir, "p4deck.log")}\"")));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => { svc.Stop(); Application.Exit(); });
@@ -50,10 +60,11 @@ static class Program
         var ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         svc.ConnectionChanged += c => ui.Post(_ =>
         {
-            status.Text = c ? "Board connected" : "Waiting for board...";
-            tray.Text = c ? "P4 Deck: connected" : "P4 Deck: waiting for board";
+            status.Text = c ? $"Board connected ({svc.Link})" : "Waiting for board...";
+            tray.Text = c ? $"P4 Deck: connected over {svc.Link}" : "P4 Deck: waiting for board";
         }, null);
 
+        svc.FirmwareStatus += msg => ui.Post(_ => tray.ShowBalloonTip(5000, "P4 Deck", msg, msg.StartsWith("Board updated") ? ToolTipIcon.Info : ToolTipIcon.Warning), null);
         Log.Write("companion started");
         svc.Start();
         Application.Run();

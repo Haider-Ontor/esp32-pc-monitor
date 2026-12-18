@@ -7,6 +7,9 @@
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "cJSON.h"
+#include "esp_ota_ops.h"
+#include "esp_app_desc.h"
+#include "esp_system.h"
 #include "link.h"
 #include "usb_hci.h"
 
@@ -16,6 +19,68 @@ static SemaphoreHandle_t s_lock;
 static MessageBufferHandle_t s_mb;
 static int64_t s_last_rx_us;
 static volatile int s_shot = -1;
+
+/* ---- firmware update over the data link ----
+ *   PC: OTA:BEGIN:<size>      board: OTA:READY            (after erasing the inactive slot)
+ *   PC: "OTD" + bytes ...     board: OTA:ACK:<bytes so far>
+ *   PC: OTA:END               board: OTA:OK, then reboots into the new firmware
+ * Any failure answers OTA:ERR:<reason>. The bootloader rolls back if the new image doesn't
+ * reach ui_init (see main.c). */
+static esp_ota_handle_t s_ota;
+static const esp_partition_t *s_ota_part;
+static size_t s_ota_size, s_ota_done;
+static volatile int s_ota_pct = -1;
+
+static void ota_fail(const char *why, esp_err_t e)
+{
+    char b[80];
+    snprintf(b, sizeof b, "OTA:ERR:%s %s", why, e ? esp_err_to_name(e) : "");
+    hci_send_line(b);
+    ESP_LOGE(TAG, "%s", b);
+    if (s_ota) esp_ota_abort(s_ota);
+    s_ota = 0;
+    s_ota_pct = -1;
+}
+
+static void ota_cmd(const char *m, size_t n)
+{
+    if (!strncmp(m, "OTA:BEGIN:", 10)) {
+        if (s_ota) esp_ota_abort(s_ota);
+        s_ota = 0;
+        s_ota_size = strtoul(m + 10, NULL, 10);
+        s_ota_done = 0;
+        s_ota_part = esp_ota_get_next_update_partition(NULL);
+        if (!s_ota_part) { ota_fail("no update partition", 0); return; }
+        if (s_ota_size == 0 || s_ota_size > s_ota_part->size) { ota_fail("bad size", 0); return; }
+        s_ota_pct = 0;
+        esp_err_t e = esp_ota_begin(s_ota_part, s_ota_size, &s_ota);
+        if (e) { s_ota = 0; ota_fail("begin", e); return; }
+        hci_send_line("OTA:READY");
+    } else if (n > 3 && !memcmp(m, "OTD", 3)) {
+        if (!s_ota) { hci_send_line("OTA:ERR:not started"); return; }
+        esp_err_t e = esp_ota_write(s_ota, m + 3, n - 3);
+        if (e) { ota_fail("write", e); return; }
+        s_ota_done += n - 3;
+        s_ota_pct = (int)(s_ota_done * 100 / s_ota_size);
+        char b[32];
+        snprintf(b, sizeof b, "OTA:ACK:%u", (unsigned)s_ota_done);
+        hci_send_line(b);
+    } else if (!strcmp(m, "OTA:END")) {
+        if (!s_ota) { hci_send_line("OTA:ERR:not started"); return; }
+        if (s_ota_done != s_ota_size) { ota_fail("short image", 0); return; }
+        esp_err_t e = esp_ota_end(s_ota);         /* validates the image (checksum + SHA-256) */
+        s_ota = 0;
+        if (e) { ota_fail("verify", e); return; }
+        e = esp_ota_set_boot_partition(s_ota_part);
+        if (e) { ota_fail("set boot", e); return; }
+        s_ota_pct = 100;
+        hci_send_line("OTA:OK");
+        vTaskDelay(pdMS_TO_TICKS(1500));
+        esp_restart();
+    }
+}
+
+int link_ota_progress(void) { return s_ota_pct; }
 static char s_buf[8192];
 static uint8_t *s_icon_old[DECK_ICON_SLOTS];   /* previous generation, freed on next replace */
 
@@ -174,6 +239,12 @@ static void link_task(void *arg)
             else if (n > 3 && !memcmp(s_buf, "ICN", 3)) icon((const uint8_t *)s_buf, n);
             else if (!strncmp(s_buf, "PING", 4)) hci_send_line("PONG");
             else if (!strncmp(s_buf, "SHOT:", 5)) s_shot = atoi(s_buf + 5);
+            else if (!strncmp(s_buf, "OTA:", 4) || (n > 3 && !memcmp(s_buf, "OTD", 3))) ota_cmd(s_buf, n);
+            else if (!strcmp(s_buf, "VER")) {
+                char b[48];
+                snprintf(b, sizeof b, "VER:%s", esp_app_get_description()->version);
+                hci_send_line(b);
+            }
         }
         bool alive = link_companion_alive();
         if (alive && !was_alive) hci_send_line("HELLO");   /* ask for full state (aud/btn) */

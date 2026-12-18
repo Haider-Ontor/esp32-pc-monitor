@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using HidSharp;
@@ -31,6 +31,79 @@ sealed class DeckService
 
     public void Stop() => _cts.Cancel();
     public void ReloadConfig() => _cmds.Add("#reload");
+    public string? BoardVersion { get; private set; }
+
+    // ---------------------------------------------------------------- firmware update
+    // Sends an ESP-IDF app image (build/p4_deck.bin) over the data link: no UART cable or
+    // flashing tool needed. The board writes it to its inactive slot, verifies it, reboots,
+    // and falls back to the old firmware if the new one doesn't start.
+    public static string FirmwareDrop => Path.Combine(Config.Dir, "firmware.bin");
+    public event Action<string>? FirmwareStatus;
+    readonly BlockingCollection<string> _ota = new();
+    int _otaBusy;
+
+    /// Null if the file is a P4 Deck app image, otherwise the reason it isn't.
+    public static string? CheckImage(byte[] b)
+    {
+        if (b.Length < 0x100 || b[0] != 0xE9) return "not an ESP32 firmware image";
+        if (BitConverter.ToUInt32(b, 0x20) != 0xABCD5432) return "not an app image (use build\\p4_deck.bin, not the merged release .bin)";
+        var name = Encoding.ASCII.GetString(b, 0x50, 32).TrimEnd('\0');
+        return name == "p4_deck" ? null : $"firmware is for \"{name}\", not p4_deck";
+    }
+
+    public static string ImageVersion(byte[] b) => Encoding.ASCII.GetString(b, 0x30, 32).TrimEnd('\0');
+
+    public void UpdateFirmware(string path, bool deleteAfter = false)
+    {
+        if (Interlocked.Exchange(ref _otaBusy, 1) == 1) return;
+        new Thread(() =>
+        {
+            string result;
+            try { result = RunUpdate(File.ReadAllBytes(path)); }
+            catch (Exception e) { result = $"Update failed: {e.Message}"; }
+            finally { _otaBusy = 0; }
+            if (deleteAfter) try { File.Delete(path); } catch { }
+            Log.Write(result);
+            FirmwareStatus?.Invoke(result);
+        }) { IsBackground = true, Name = "ota" }.Start();
+    }
+
+    string RunUpdate(byte[] img)
+    {
+        if (CheckImage(img) is string bad) return $"Update refused: {bad}";
+        if (_stream == null) return "Update failed: board not connected";
+        string ver = ImageVersion(img), link = Link;
+        Log.Write($"updating board to {ver} over {link} ({img.Length / 1024} KB)");
+        while (_ota.TryTake(out _)) { }
+
+        string Expect(string prefix, int seconds)
+        {
+            if (!_ota.TryTake(out var r, TimeSpan.FromSeconds(seconds))) throw new TimeoutException($"no reply (waiting for {prefix})");
+            if (r.StartsWith("OTA:ERR")) throw new IOException("board: " + r[8..]);
+            if (!r.StartsWith(prefix)) throw new IOException($"unexpected reply {r}");
+            return r;
+        }
+
+        Send(Encoding.ASCII.GetBytes($"OTA:BEGIN:{img.Length}"));
+        Expect("OTA:READY", 120);                         // erasing the slot takes a while
+        const int Chunk = 4000;
+        int lastPct = -10;
+        for (int off = 0; off < img.Length; off += Chunk)
+        {
+            int n = Math.Min(Chunk, img.Length - off);
+            var m = new byte[3 + n];
+            m[0] = (byte)'O'; m[1] = (byte)'T'; m[2] = (byte)'D';
+            Array.Copy(img, off, m, 3, n);
+            Send(m);
+            var ack = Expect("OTA:ACK:", 30);
+            if (ack[8..] != (off + n).ToString()) throw new IOException($"board acknowledged {ack[8..]} bytes, expected {off + n}");
+            int pct = (int)((off + n) * 100L / img.Length);
+            if (pct >= lastPct + 10) { Log.Write($"firmware update {pct}%"); lastPct = pct; }
+        }
+        Send(Encoding.ASCII.GetBytes("OTA:END"));
+        Expect("OTA:OK", 60);
+        return $"Board updated to {ver} over {link}; it is restarting.";
+    }
 
     /// Screenshots of every page, taken by the board itself, saved as PNG in ShotDir.
     /// Also triggered by creating the file "screenshots.request" in the config folder.
@@ -39,6 +112,25 @@ sealed class DeckService
     static readonly string[] PageNames = { "system", "control", "audio", "claude" };
     readonly AutoResetEvent _shotDone = new(false);
     int _shotBusy;
+
+    volatile bool _shotOk;
+
+    // Windows queues only 32 input reports per handle and drops the oldest when the reader
+    // falls behind. USB has flow control so that never happens; Bluetooth notifications
+    // don't, so give the handle a deep queue. HidSharp doesn't expose this, hence reflection.
+    [System.Runtime.InteropServices.DllImport("hid.dll")]
+    static extern bool HidD_SetNumInputBuffers(IntPtr device, uint buffers);
+
+    static void DeepenInputQueue(HidStream s)
+    {
+        try
+        {
+            var f = s.GetType().GetField("_handle", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            if (f?.GetValue(s) is IntPtr h && h != IntPtr.Zero && !HidD_SetNumInputBuffers(h, 512))
+                Log.Write("could not enlarge the HID input queue");
+        }
+        catch (Exception e) { Log.Write($"input queue: {e.Message}"); }
+    }
 
     public void RequestScreenshots()
     {
@@ -50,9 +142,17 @@ sealed class DeckService
                 Directory.CreateDirectory(ShotDir);
                 for (int p = 0; p < PageNames.Length; p++)
                 {
-                    _shotDone.Reset();
-                    Send(Encoding.ASCII.GetBytes($"SHOT:{p}"));
-                    if (!_shotDone.WaitOne(TimeSpan.FromSeconds(60))) { Log.Write($"screenshot {PageNames[p]}: timed out"); break; }
+                    bool ok = false;
+                    for (int attempt = 0; attempt < 3 && !ok; attempt++)
+                    {
+                        _shotDone.Reset();
+                        _shotOk = false;
+                        Send(Encoding.ASCII.GetBytes($"SHOT:{p}"));
+                        if (!_shotDone.WaitOne(TimeSpan.FromSeconds(90))) { Log.Write($"screenshot {PageNames[p]}: timed out"); break; }
+                        ok = _shotOk;
+                        if (!ok) Log.Write($"screenshot {PageNames[p]}: damaged in transfer, retrying");
+                    }
+                    if (!ok) break;
                 }
                 Send(Encoding.ASCII.GetBytes("SHOT:99"));     // back to the first page
                 Log.Write($"screenshots saved to {ShotDir}");
@@ -66,7 +166,10 @@ sealed class DeckService
     {
         int page = m[3], w = m[4] | (m[5] << 8);
         if (w == 0 || page >= PageNames.Length) return;
+        // A lost or repeated report shifts every pixel after it: the size gives it away.
+        if ((m.Length - 6) % (w * 2) != 0) { _shotDone.Set(); return; }
         int h = (m.Length - 6) / (w * 2);
+        _shotOk = true;
         using var bmp = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
         var bd = bmp.LockBits(new System.Drawing.Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.WriteOnly, bmp.PixelFormat);
         var row = new byte[bd.Stride];
@@ -96,9 +199,55 @@ sealed class DeckService
         ConnectionChanged?.Invoke(c);
     }
 
+    // ---------------------------------------------------------------- finding the board
+    // Over USB the data channel is its own HID interface (no report ID). Over Bluetooth, Windows
+    // exposes the HID-over-GATT service's vendor collection, which uses report ID 3. Both carry
+    // the same VID/PID and 64-byte reports; USB is preferred when both are present.
+    const string HogpService = "{00001812-0000-1000-8000-00805f9b34fb}";
+    byte _rid;
+    bool _ble;
+    DateTime _bleRetryAfter;
+    public string Link => _ble ? "Bluetooth" : "USB";
+
+    static bool IsBle(HidDevice d) => d.DevicePath.Contains(HogpService, StringComparison.OrdinalIgnoreCase);
+
+    // Windows doesn't pass VID/PID through for Bluetooth HID (it reports 0000:0000), so a
+    // Bluetooth board is recognised by the name Windows paired it under, read from the
+    // Bluetooth device's registry entry (Enum\BTHLE\Dev_<address>).
+    readonly Dictionary<string, bool> _bleNames = new();
+
+    bool IsDeckBle(HidDevice d)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(d.DevicePath, @"_([0-9a-f]{12})&", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!m.Success) return false;
+        var addr = m.Groups[1].Value.ToUpperInvariant();
+        lock (_bleNames)
+        {
+            if (_bleNames.TryGetValue(addr, out bool hit)) return hit;
+            hit = false;
+            try
+            {
+                using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\BTHLE\Dev_{addr}");
+                foreach (var inst in k?.GetSubKeyNames() ?? Array.Empty<string>())
+                {
+                    using var ik = k!.OpenSubKey(inst);
+                    if ((ik?.GetValue("FriendlyName") as string) == "P4 Deck") hit = true;
+                }
+            }
+            catch { }
+            if (hit) _bleNames[addr] = hit;            // re-check others: pairing may finish later
+            return hit;
+        }
+    }
+
+    List<HidDevice> Candidates() =>
+        DeviceList.Local.GetHidDevices()
+            .Where(d => IsBle(d) ? IsDeckBle(d) : d.VendorID == Vid && d.ProductID == Pid)
+            .Where(d => { try { return d.GetMaxOutputReportLength() == ReportLen && d.GetMaxInputReportLength() == ReportLen; } catch { return false; } })
+            .OrderBy(IsBle).ToList();
+
     HidDevice? Find() =>
-        DeviceList.Local.GetHidDevices(Vid, Pid)
-            .FirstOrDefault(d => { try { return d.GetMaxOutputReportLength() == ReportLen && d.GetMaxInputReportLength() == ReportLen; } catch { return false; } });
+        Candidates().FirstOrDefault(d => !IsBle(d) || DateTime.UtcNow >= _bleRetryAfter);
 
     void Worker()
     {
@@ -119,12 +268,18 @@ sealed class DeckService
                 var dev = Find();
                 if (dev != null && dev.TryOpen(out HidStream s))
                 {
+                    _ble = IsBle(dev);
+                    _rid = (byte)(_ble ? 3 : 0);
                     s.ReadTimeout = Timeout.Infinite;
+                    DeepenInputQueue(s);
+                    s.WriteTimeout = _ble ? 5000 : 2000;
                     _stream = s;
                     sendFull = true;
                     SetConnected(true);
                     var r = new Thread(() => Reader(s)) { IsBackground = true, Name = "deck-rx" };
                     r.Start();
+                    Log.Write($"linked over {Link}");
+                    try { Send(Encoding.ASCII.GetBytes("VER")); } catch { }
                 }
             }
 
@@ -137,6 +292,8 @@ sealed class DeckService
             }
             next = DateTime.UtcNow.AddSeconds(1);
             if (_stream == null) continue;
+            if (_otaBusy == 1) continue;                  // the update owns the link
+            if (File.Exists(FirmwareDrop)) UpdateFirmware(FirmwareDrop, deleteAfter: true);
             if (File.Exists(ShotRequest)) { try { File.Delete(ShotRequest); } catch { } RequestScreenshots(); }
 
             try
@@ -179,17 +336,42 @@ sealed class DeckService
 
     void Handle(string cmd, ref List<Launcher> launchers, List<CoreAudio.Device> audio, ref bool sendFull)
     {
-        if (cmd == "#rescan") return;                 // loop retries Find() on its own
+        if (cmd == "#rescan")
+        {
+            // Switch from Bluetooth to USB as soon as the cable is plugged in.
+            if (_ble && _stream != null && Candidates().Any(d => !IsBle(d))) { Log.Write("USB plugged in, switching from Bluetooth"); Drop(); }
+            return;
+        }
+        if (cmd.StartsWith("VER:")) { Log.Write($"board firmware {cmd[4..]} ({Link})"); BoardVersion = cmd[4..]; return; }
         if (cmd == "#reload") { launchers = Config.Load(); Config.ForgetApps(); sendFull = true; return; }
         if (cmd.StartsWith("MIXVOL:"))
         {
             var p = cmd[7..].Split(':');
-            if (p.Length == 2 && uint.TryParse(p[0], out uint pid) && int.TryParse(p[1], out int mv)) Mixer.SetVolume(pid, mv);
+            if (p.Length == 2 && uint.TryParse(p[0], out uint pid) && int.TryParse(p[1], out int mv))
+            {
+                while (_cmds.TryTake(out var next))      // newest step for the same app wins
+                {
+                    var q = next.StartsWith("MIXVOL:") ? next[7..].Split(':') : null;
+                    if (q?.Length == 2 && q[0] == p[0] && int.TryParse(q[1], out int nv)) mv = nv;
+                    else { _cmds.Add(next); break; }
+                }
+                Mixer.SetVolume(pid, mv);
+            }
             return;
         }
         if (cmd.StartsWith("MIXMUTE:") && uint.TryParse(cmd[8..], out uint mpid)) { Mixer.ToggleMute(mpid); return; }
         if (cmd == "HELLO") { sendFull = true; return; }
-        if (cmd.StartsWith("SETVOL:") && int.TryParse(cmd[7..], out int v)) { CoreAudio.SetVolume(v); return; }
+        if (cmd.StartsWith("SETVOL:") && int.TryParse(cmd[7..], out int v))
+        {
+            // Slider drags arrive as a stream of steps; if we fell behind, jump to the newest.
+            while (_cmds.TryTake(out var next))
+            {
+                if (next.StartsWith("SETVOL:") && int.TryParse(next[7..], out int nv)) v = nv;
+                else { _cmds.Add(next); break; }
+            }
+            CoreAudio.SetVolume(v);
+            return;
+        }
         if (cmd.StartsWith("AUDIO:") && int.TryParse(cmd[6..], out int i))
         {
             var list = CoreAudio.Outputs(out _);
@@ -226,7 +408,8 @@ sealed class DeckService
                     }
                     var text = Encoding.UTF8.GetString(msg.ToArray()).Trim();
                     msg.Clear();
-                    if (text.Length > 0) _cmds.Add(text);
+                    if (text.StartsWith("OTA:")) _ota.Add(text);
+                    else if (text.Length > 0) _cmds.Add(text);
                 }
             }
         }
@@ -263,6 +446,7 @@ sealed class DeckService
             do
             {
                 var frame = new byte[ReportLen];
+                frame[0] = _rid;
                 int n = Math.Min(Payload, data.Length - off);
                 frame[1] = (byte)(n | (off + n < data.Length ? 0x80 : 0));
                 Array.Copy(data, off, frame, 2, n);
@@ -274,6 +458,7 @@ sealed class DeckService
 
     void Drop()
     {
+        if (_ble) _bleRetryAfter = DateTime.UtcNow.AddSeconds(10);   // a paired board that is off or away
         var s = _stream;
         _stream = null;
         try { s?.Dispose(); } catch { }

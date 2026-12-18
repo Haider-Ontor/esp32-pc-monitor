@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "lvgl.h"
 #include "src/misc/cache/instance/lv_image_cache.h"   /* lv_image_cache_drop */
 #include "esp_timer.h"
@@ -9,6 +10,7 @@
 #include "tusb.h"
 #include "link.h"
 #include "usb_hci.h"
+#include "ble_hid.h"
 #include "ui.h"
 
 #define C_BG      0x0B0F14
@@ -28,7 +30,10 @@
 #define C_SEL     0x0E4F5C
 
 #define HIST 60
-#define HOLD_US 1500000      /* ignore PC echo this long after a local slider change */
+/* After a local slider change, ignore the PC's reports until they show the value we set
+ * (the PC may still be applying older drag steps), or this long at most. */
+#define HOLD_US 5000000
+#define VOL_MATCH(a, b) (abs((a) - (b)) <= 1)
 
 /* ======================================================================== state */
 typedef struct {
@@ -53,6 +58,7 @@ static lv_obj_t *s_cl_bar[2], *s_cl_val[2];
 static lv_obj_t *s_ca_arc[2], *s_ca_pct[2], *s_ca_reset[2], *s_ca_gauges, *s_ca_err, *s_ca_hint;
 static lv_obj_t *s_ca_plan, *s_ca_mname, *s_ca_mbar, *s_ca_mval, *s_ca_mreset, *s_ca_upd;
 static tile_t s_ca_logo;
+static lv_obj_t *s_ota_box, *s_ota_bar, *s_ota_lbl;
 
 static tile_t s_short[5];
 static tile_t s_launch[DECK_MAX_BUTTONS];
@@ -504,6 +510,7 @@ static void update_mixer(void)
     int64_t now = esp_timer_get_time();
     for (int i = 0; i < s_m.mix_n; i++) {
         mixrow_t *r = &s_mix[i];
+        if (r->hold_until && VOL_MATCH(s_m.mix_vol[i], lv_slider_get_value(r->slider))) r->hold_until = 0;
         if (!lv_obj_has_state(r->slider, LV_STATE_PRESSED) && now > r->hold_until) {
             lv_slider_set_value(r->slider, s_m.mix_vol[i], LV_ANIM_OFF);
             lv_label_set_text_fmt(r->val, "%d%%", s_m.mix_vol[i]);
@@ -779,8 +786,18 @@ static void refresh(lv_timer_t *t)
     bool alive = link_companion_alive();
     bool usb = usb_hci_mounted();
 
-    lv_obj_set_style_bg_color(s_dot, lv_color_hex(alive ? C_OK : usb ? C_WARN : C_BAD), 0);
-    lv_label_set_text(s_status, alive ? "PC LINKED" : usb ? "USB ONLY" : "NO USB");
+    bool bt = ble_hid_connected();
+    lv_obj_set_style_bg_color(s_dot, lv_color_hex(alive ? C_OK : (usb || bt) ? C_WARN : C_BAD), 0);
+    if (alive) lv_label_set_text(s_status, hci_data_link() == HCI_LINK_BLE ? "PC " LV_SYMBOL_BLUETOOTH " BT" : "PC " LV_SYMBOL_USB " USB");
+    else lv_label_set_text(s_status, usb ? "USB ONLY" : bt ? LV_SYMBOL_BLUETOOTH " BT ONLY" : "NO LINK");
+
+    /* firmware update overlay */
+    int ota = link_ota_progress();
+    show(s_ota_box, ota >= 0);
+    if (ota >= 0) {
+        lv_bar_set_value(s_ota_bar, ota, LV_ANIM_OFF);
+        lv_label_set_text_fmt(s_ota_lbl, ota >= 100 ? "Update installed, restarting..." : "Updating firmware  %d%%", ota);
+    }
     lv_label_set_text(s_clock, alive && s_m.clk[0] ? s_m.clk : "--:--:--");
     lv_label_set_text(s_date, alive ? s_m.dat : "");
 
@@ -827,6 +844,8 @@ static void refresh(lv_timer_t *t)
     bool dragging = lv_obj_has_state(s_vol_slider, LV_STATE_PRESSED);
     if (alive) lv_obj_remove_state(s_vol_slider, LV_STATE_DISABLED);
     else lv_obj_add_state(s_vol_slider, LV_STATE_DISABLED);
+    if (s_m.vol >= 0 && s_vol_hold_until && VOL_MATCH(s_m.vol, lv_slider_get_value(s_vol_slider)))
+        s_vol_hold_until = 0;                       /* the PC caught up */
     if (!dragging && esp_timer_get_time() > s_vol_hold_until && s_m.vol >= 0) {
         lv_slider_set_value(s_vol_slider, s_m.vol, LV_ANIM_OFF);
         lv_label_set_text_fmt(s_vol_label, "%d%%", s_m.vol);
@@ -887,6 +906,23 @@ void ui_init(void)
     build_control(lv_tabview_add_tab(s_tv, "CONTROL"));
     build_audio(lv_tabview_add_tab(s_tv, "AUDIO"));
     build_claude(lv_tabview_add_tab(s_tv, "CLAUDE"));
+
+    s_ota_box = lv_obj_create(scr);
+    lv_obj_remove_style_all(s_ota_box);
+    lv_obj_set_size(s_ota_box, 800, 480);
+    lv_obj_set_style_bg_color(s_ota_box, lv_color_hex(C_BG), 0);
+    lv_obj_set_style_bg_opa(s_ota_box, LV_OPA_90, 0);
+    lv_obj_add_flag(s_ota_box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);   /* swallow taps */
+    s_ota_lbl = label(s_ota_box, &lv_font_montserrat_28, C_TEXT, "");
+    lv_obj_align(s_ota_lbl, LV_ALIGN_CENTER, 0, -40);
+    s_ota_bar = lv_bar_create(s_ota_box);
+    lv_obj_set_size(s_ota_bar, 520, 18);
+    lv_bar_set_range(s_ota_bar, 0, 100);
+    lv_obj_set_style_bg_color(s_ota_bar, lv_color_hex(C_EDGE), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_ota_bar, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
+    lv_obj_align(s_ota_bar, LV_ALIGN_CENTER, 0, 20);
+    lv_obj_t *n = label(s_ota_box, &lv_font_montserrat_16, C_DIM, "Keep the board connected. It restarts by itself when done.");
+    lv_obj_align(n, LV_ALIGN_CENTER, 0, 70);
 
     lv_timer_create(refresh, 250, NULL);
     refresh(NULL);

@@ -6,6 +6,8 @@
 #include "bsp/esp-bsp.h"
 #include "bsp/display.h"
 #include "usb_hci.h"
+#include "ble_hid.h"
+#include "esp_ota_ops.h"
 #include "link.h"
 #include "ui.h"
 
@@ -21,6 +23,7 @@ void app_main(void)
 
     link_init();
     usb_hci_start();
+    ble_hid_start();
 
     bsp_display_cfg_t cfg = {
         .lv_adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG(),
@@ -37,5 +40,7 @@ void app_main(void)
     ui_init();
     bsp_display_unlock();
 
+    /* We got as far as a working UI: keep this firmware (otherwise the bootloader rolls back). */
+    esp_ota_mark_app_valid_cancel_rollback();
     ESP_LOGI(TAG, "running");
 }

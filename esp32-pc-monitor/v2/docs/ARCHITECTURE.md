@@ -4,8 +4,8 @@
 
 | Part | Where | Language | Job |
 |------|-------|----------|-----|
-| Firmware | `firmware/` | C, ESP-IDF 5.5.7, LVGL 9.5 | USB device, UI, touch |
-| Companion | `companion/` | C# (.NET 8, WinForms tray) | sensors, audio, icons, launchers, Claude usage |
+| Firmware | `firmware/` | C, ESP-IDF 5.5.7, LVGL 9.5, NimBLE | USB and Bluetooth HID device, UI, touch, firmware updates |
+| Companion | `companion/` | C# (.NET 8, WinForms tray) | sensors, audio, icons, launchers, Claude usage, firmware updates |
 
 ## Firmware
 
@@ -14,6 +14,8 @@ app_main
  ├─ link_init()      link task (core 0, prio 4): parses messages into the model
  ├─ usb_hci_start()  tud task (core 0, prio 6): TinyUSB device stack
  │                   hci_tx task (core 0, prio 5): sends key, consumer and data reports
+ │                   over USB or Bluetooth
+ ├─ ble_hid_start()  NimBLE host task + esp_hid event loop; ESP-Hosted SDIO to the C6
  └─ bsp_display_start_with_config()
                      LVGL task (esp_lvgl_adapter): rendering + touch
                      ui refresh timer (250 ms, in LVGL context)
@@ -21,11 +23,16 @@ app_main
 
 | File | Responsibility |
 |------|----------------|
-| `main/main.c` | Start-up: NVS, link, USB, display (landscape, touch orientation) |
-| `main/usb_hci.c` | PHY init, TinyUSB callbacks, frame reassembly, TX queue |
+| `main/main.c` | Start-up: NVS, link, USB, Bluetooth, display; marks the firmware good once the UI runs |
+| `main/usb_hci.c` | PHY init, TinyUSB callbacks, frame reassembly per link, TX queue and link choice |
+| `main/ble_hid.c` | Bluetooth: HID-over-GATT device, advertising, bonding, flow-controlled sends |
 | `main/tusb/usb_descriptors.c` | Device, configuration (FS + HS), HID report and string descriptors |
-| `main/link.c` | cJSON parsing, binary icon messages, shared model under a mutex |
+| `main/link.c` | cJSON parsing, binary icon messages, firmware update, shared model under a mutex |
 | `main/ui.c` | All LVGL screens; reads a snapshot of the model every 250 ms |
+
+### Links
+
+USB and Bluetooth feed the same frame reassembly (`hci_rx_frame`, one buffer per link). Replies go to the link the companion last spoke on; keys go over USB when it's mounted, otherwise Bluetooth. Bluetooth sends wait for free NimBLE buffers before queuing a notification, because notifications have no flow control and esp_hid fails a send when the pool is empty.
 
 ### Threading rules
 
@@ -36,7 +43,7 @@ app_main
 
 ### Update strategy
 
-Widgets are built once. The refresh timer only writes values. Lists (output devices, mixer rows, launchers) are rebuilt only when their *revision counter* changes, which happens when the set of items changes, not their values. Sliders ignore PC echoes while pressed and for 1.5 s after release, so your finger and the PC don't fight.
+Widgets are built once. The refresh timer only writes values. Lists (output devices, mixer rows, launchers) are rebuilt only when their *revision counter* changes, which happens when the set of items changes, not their values. Sliders ignore the PC's reports while pressed and after release until the PC reports the value you set (5 s at most), so your finger and the PC don't fight even when Bluetooth adds latency. The companion skips intermediate slider steps it has fallen behind on.
 
 ## Companion
 
